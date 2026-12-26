@@ -38,6 +38,8 @@ Rewrite rough prompts into clear, actionable requests using four presets (`Clear
 ### 3. Chat Handoff
 Capture an active thread locally (`Alt+H` on Windows/Linux, `Command+Shift+H` on macOS) into a modular **Context Capsule** (`Goal`, `What Failed`, `Decisions`, `Code`, `Next Steps`, `Transcript`). Copy the capsule to the clipboard, export it as a `.md` file, or insert it directly into another AI chat composer — **never auto-sent**; you review and press Enter.
 
+**Saved history limits:** The **Saved handoffs** list keeps up to 50 entries, newest first. A handoff exactly 365 days old is still eligible for retention; entries older than 365 days are filtered out. Filtering happens when the popup reads the list and when a save or delete updates it. This does not mean expired entries are removed from storage at a scheduled time. To keep an independent copy, select a saved handoff and use **Export .md** while it is still listed. These limits apply only to saved Chat Handoffs, not to the seven-day [Code Handoff](#4-code-handoff) snapshots.
+
 - [![Watch Chat Handoff Video ShowCase](https://img.youtube.com/vi/65OYVfCaSvY/maxresdefault.jpg)](https://www.youtube.com/watch?v=65OYVfCaSvY)
 
 ### 4. Code Handoff
