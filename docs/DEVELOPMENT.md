@@ -99,7 +99,10 @@ npm run dev
 
 - Opens at `http://localhost:3000`.
 - Builds cleanly with `npm run build` (`next build`) with **zero** environment variables set.
-- To test optional integrations (Web3Forms contact form, Supabase uninstall feedback, Razorpay support orders), copy [landing/.env.example](../landing/.env.example) to `landing/.env.local`. Never commit `.env.local`.
+- To test optional integrations, copy [landing/.env.example](../landing/.env.example) to `landing/.env.local`. Never commit `.env.local`.
+  - **Website feedback / contact form (Web3Forms):** Delivers messages submitted on the landing website directly via the Web3Forms API.
+  - **Uninstall survey (Supabase):** Stores optional post-uninstall survey responses separately in Supabase.
+  - **Support orders (Razorpay):** Handles optional one-time support contributions on the website.
 
 ---
 
