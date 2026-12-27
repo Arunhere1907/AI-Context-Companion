@@ -553,4 +553,26 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(artifacts[3].path).toBe('b.py');
     expect(artifacts[3].content).toBe('\tgamma()\n\tdelta()');
   });
+
+  it('preserves file path detection after leading blank lines and indented first multi-file markers', () => {
+    const doc = parseHtml(`
+      <div data-message-author-role="assistant">
+        <pre><code class="language-ts"></code></pre>
+        <pre><code class="language-py"></code></pre>
+      </div>
+    `);
+    const codes = doc.querySelectorAll('code');
+    codes[0].textContent = '\n/* file: src/main.ts */\n    export const value = 1;';
+    codes[1].textContent =
+      '  # file: a.py\n    alpha()\n    beta()\n# file: b.py\n\tgamma()\n\tdelta()';
+
+    const { artifacts } = extractCodeArtifacts('chatgpt', doc, 1_000);
+    expect(artifacts).toHaveLength(3);
+    expect(artifacts[0].path).toBe('src/main.ts');
+    expect(artifacts[0].content).toBe('\n/* file: src/main.ts */\n    export const value = 1;');
+    expect(artifacts[1].path).toBe('a.py');
+    expect(artifacts[1].content).toBe('    alpha()\n    beta()');
+    expect(artifacts[2].path).toBe('b.py');
+    expect(artifacts[2].content).toBe('\tgamma()\n\tdelta()');
+  });
 });

@@ -160,8 +160,13 @@ export function jaccardSimilarity(a: string, b: string): number {
 function splitMultiFileBlock(content: string): Array<{ path?: string; content: string }> {
   const lines = content.split('\n');
   const markers: Array<{ idx: number; path: string }> = [];
+  let firstNonEmptyIdx = 0;
+  while (firstNonEmptyIdx < lines.length && lines[firstNonEmptyIdx].trim() === '') {
+    firstNonEmptyIdx++;
+  }
   for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^(?:\/\/|#)\s*(?:filepath|file)\s*:\s*([^\s]+)\s*$/i);
+    const line = i === firstNonEmptyIdx ? lines[i].trimStart() : lines[i];
+    const m = line.match(/^(?:\/\/|#)\s*(?:filepath|file)\s*:\s*([^\s]+)\s*$/i);
     if (m) markers.push({ idx: i, path: m[1].replace(/^\.\//, '') });
   }
   if (markers.length <= 1) return [{ path: markers[0]?.path, content }];
@@ -211,7 +216,7 @@ export function extractCodeArtifacts(
       const prevText = pre.previousElementSibling?.textContent?.trim() ?? '';
 
       for (const part of splitMultiFileBlock(rawContent)) {
-        const firstLine = part.content.split('\n')[0] ?? '';
+        const firstLine = part.content.trimStart().split('\n')[0] ?? '';
         const guessed = part.path ?? guessPathFromContext(headerText, prevText, firstLine);
         rawBlocks.push({
           path: guessed,
