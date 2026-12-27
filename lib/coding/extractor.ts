@@ -169,8 +169,8 @@ function splitMultiFileBlock(content: string): Array<{ path?: string; content: s
   for (let i = 0; i < markers.length; i++) {
     const start = markers[i].idx + 1;
     const end = i + 1 < markers.length ? markers[i + 1].idx : lines.length;
-    const chunk = lines.slice(start, end).join('\n').trim();
-    if (chunk) parts.push({ path: markers[i].path, content: chunk });
+    const chunk = lines.slice(start, end).join('\n');
+    if (chunk.trim()) parts.push({ path: markers[i].path, content: chunk });
   }
   return parts.length ? parts : [{ content }];
 }
@@ -200,8 +200,9 @@ export function extractCodeArtifacts(
       matchedCodeBlocks++;
 
       const codeEl = pre.querySelector('code') ?? node;
-      const rawContent = (codeEl.textContent ?? '').trim();
-      if (!rawContent || rawContent.length < 8) continue;
+      const rawContent = codeEl.textContent ?? '';
+      const trimmedContent = rawContent.trim();
+      if (!trimmedContent || trimmedContent.length < 8) continue;
 
       const langMatch = codeEl.className?.match(/language-([a-z0-9_-]+)/i);
       const lang = (langMatch?.[1] ?? 'txt').toLowerCase();
