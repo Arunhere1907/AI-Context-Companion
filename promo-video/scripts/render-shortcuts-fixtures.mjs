@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { validateRenderShortcuts } from './validate-render-shortcuts.mjs';
 
+const script = fileURLToPath(new URL('./validate-render-shortcuts.mjs', import.meta.url));
 const scripts = { 'render:demo': 'remotion render src/index.ts Demo out/demo.mp4' };
 const root = 'export const RemotionRoot = () => <Composition id="Demo" />;';
 const table = `### Render Shortcuts
@@ -18,12 +22,49 @@ function validate(changes) {
 }
 
 test('the CLI validates the real video package from another directory', () => {
-  const script = fileURLToPath(new URL('./validate-render-shortcuts.mjs', import.meta.url));
   const output = execFileSync(process.execPath, [script], {
     cwd: new URL('../../', import.meta.url),
     encoding: 'utf8',
   });
   assert.match(output, /^Validated [1-9]\d* render shortcuts?\.$/m);
+});
+
+test('importing the validator does not run the CLI', () => {
+  const output = execFileSync(process.execPath, ['--input-type=module', '-'], {
+    cwd: new URL('../', import.meta.url),
+    input: "import './scripts/validate-render-shortcuts.mjs';",
+    encoding: 'utf8',
+  });
+  assert.equal(output, '');
+});
+
+test('the CLI validates the target package through ordinary and preserved external symlinks', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'render-shortcuts-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pkg = join(dir, 'video');
+  const target = join(pkg, 'scripts', 'validate.mjs');
+  const link = join(dir, 'check.mjs');
+  mkdirSync(join(pkg, 'scripts'), { recursive: true });
+  mkdirSync(join(pkg, 'src'));
+  copyFileSync(script, target);
+  symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(pkg, 'node_modules'), 'dir');
+  symlinkSync(target, link);
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ scripts }));
+  writeFileSync(join(pkg, 'src/Root.tsx'), root);
+  writeFileSync(join(pkg, 'README.md'), readme);
+
+  const invocations = [[target], [link], ['--preserve-symlinks-main', link]];
+  const options = { cwd: dir, encoding: 'utf8' };
+  for (const args of invocations) {
+    assert.equal(execFileSync(process.execPath, args, options).trim(), 'Validated 1 render shortcut.');
+  }
+
+  writeFileSync(join(pkg, 'src/Root.tsx'), root.replace('Demo', 'Other'));
+  for (const args of invocations) {
+    const { status, stderr } = spawnSync(process.execPath, args, options);
+    assert.equal(status, 1);
+    assert.match(stderr, /\[render:demo\].*Demo.*not registered/);
+  }
 });
 
 test('a matching shortcut passes without requiring a shortcut for every composition', () => {
@@ -83,12 +124,59 @@ test('comments, unrelated IDs and unused JSX cannot register a shortcut target',
         <>
           {/* <Composition id="Demo" /> */}
           <div id="Demo">{label}</div>
+          <svg:path id="Demo" />
+          <Demo-widget id="Demo" />
           <Composition id="Other" />
         </>
       );`,
   });
   assert.equal(errors.length, 1);
   assert.match(errors[0], /\[render:demo\].*Demo.*not registered.*src\/Root\.tsx/);
+});
+
+test('a Composition with duplicate id attributes cannot register its first id', () => {
+  const { errors } = validate({ root: root.replace('id="Demo"', 'id="Demo" id="Other"') });
+  assert.match(errors.join('\n'), /src\/Root\.tsx: .*exactly one static string id/);
+  assert.match(errors.join('\n'), /\[render:demo\].*Demo.*not registered/);
+});
+
+test('quoted JSX IDs decode decimal and hexadecimal character references', () => {
+  for (const id of ['"Demo"', '"D&#101;mo"', "'D&#x65;mo'", '"&#68;&#x65;mo"']) {
+    assert.deepEqual(validate({ root: root.replace('"Demo"', id) }), { count: 1, errors: [] }, id);
+  }
+});
+
+test('malformed, out-of-range and double-encoded references cannot register a shortcut', () => {
+  for (const id of ['D&#101mo', 'D&#x110000;mo', 'D&#38;#101;mo']) {
+    const { errors } = validate({ root: root.replace('Demo', id) });
+    assert.match(errors.join('\n'), /\[render:demo\].*Demo.*not registered/, id);
+  }
+});
+
+test('expression IDs use JavaScript string escapes and keep character references literal', () => {
+  for (const id of ["{'Demo'}", "{'D\\x65mo'}"]) {
+    assert.deepEqual(validate({ root: root.replace('"Demo"', id) }), { count: 1, errors: [] }, id);
+  }
+  const { errors } = validate({ root: root.replace('"Demo"', "{'D&#101;mo'}") });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /\[render:demo\].*Demo.*not registered/);
+});
+
+test('unsupported wrappers and aliases are named alongside supported registrations', () => {
+  const { errors } = validate({
+    root: `import { Composition as Comp } from 'remotion';
+      const Wrapper = () => <Composition id="Hidden" />;
+      export const RemotionRoot = () => (
+        <Folder name="Examples">
+          <Fragment><React.Fragment><Composition id="Demo" /></React.Fragment></Fragment>
+          <Wrapper />
+          <Comp id="Extra" />
+        </Folder>
+      );`,
+  });
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /src\/Root\.tsx: unsupported registration .*<Wrapper>/);
+  assert.match(errors[1], /src\/Root\.tsx: unsupported registration .*<Comp>/);
 });
 
 test('reports a documented shortcut missing from package.json', () => {

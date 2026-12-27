@@ -1,9 +1,18 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
 
-const require = createRequire(import.meta.url);
+const scriptPath = realpathSync(new URL(import.meta.url));
+const require = createRequire(scriptPath);
 const renderCommand = /^remotion render (?:\.\/)?src\/index\.ts (\w[\w-]*) ([\w./][\w./-]*)$/;
+
+function decodeJsxId(text) {
+  // Only numeric JSX references can encode characters allowed by renderCommand's ID pattern.
+  return text.replace(/&#(?:(\d+)|x([\da-fA-F]+));/g, (reference, decimal, hex) => {
+    const codePoint = hex ? Number.parseInt(hex, 16) : Number(decimal);
+    return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : reference;
+  });
+}
 
 function compositionIds(root, errors) {
   // Resolve TypeScript after reading package.json so malformed JSON gets a concise CLI error.
@@ -41,21 +50,26 @@ function compositionIds(root, errors) {
       return;
     }
     const name = tag.tagName.getText(source);
+    // Intrinsic elements such as <div id="..."> are unrelated to registrations.
+    if (ts.isJsxNamespacedName(tag.tagName) || (ts.isIdentifier(tag.tagName) && /^[a-z]|-/.test(name))) return;
+    if (['Folder', 'Fragment', 'React.Fragment'].includes(name)) {
+      if (ts.isJsxElement(node)) node.children.forEach(visit);
+      return;
+    }
     if (name !== 'Composition') {
-      if (ts.isJsxElement(node) && ['Folder', 'Fragment', 'React.Fragment'].includes(name)) {
-        node.children.forEach(visit);
-      }
+      errors.push(`src/Root.tsx: unsupported registration element <${name}>. Use <Composition> directly.`);
       return;
     }
 
     const props = tag.attributes.properties;
-    const id = props.find((prop) => ts.isJsxAttribute(prop) && prop.name.getText(source) === 'id')?.initializer;
+    const idProps = props.filter((prop) => ts.isJsxAttribute(prop) && prop.name.getText(source) === 'id');
+    const id = idProps.length === 1 ? idProps[0].initializer : undefined;
     const value = id && ts.isJsxExpression(id) ? id.expression : id;
     if (!value || !ts.isStringLiteralLike(value) || !value.text || props.some(ts.isJsxSpreadAttribute)) {
-      errors.push('src/Root.tsx: each Composition needs a static string id and no spread attributes.');
+      errors.push('src/Root.tsx: each Composition needs exactly one static string id and no spread attributes.');
       return;
     }
-    ids.add(value.text);
+    ids.add(ts.isStringLiteral(id) ? decodeJsxId(id.text) : value.text);
   }
 
   visit(jsx);
@@ -159,8 +173,9 @@ export function validateRenderShortcuts({ scripts, root, readme }) {
   return { count: shortcuts.length, errors };
 }
 
-if (process.argv[1] && import.meta.resolve(pathToFileURL(process.argv[1]).href) === import.meta.url) {
-  const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+const entry = process.argv[1];
+if (entry && existsSync(entry) && realpathSync(entry) === scriptPath) {
+  const read = (file) => readFileSync(join(dirname(scriptPath), '..', file), 'utf8');
   try {
     const { count, errors } = validateRenderShortcuts({
       scripts: JSON.parse(read('package.json')).scripts,
