@@ -50,7 +50,7 @@ describe('support config & 14-day cooldown', () => {
     });
 
     expect(getActiveSupportUrl()).toBe(
-      'https://ai-context-companion.vercel.app/#support'
+      SUPPORT_CONFIG.SUPPORT_PAGE_URL
     );
   });
 
@@ -130,7 +130,7 @@ describe('support config & 14-day cooldown', () => {
 
     setSupportConfig({ RAZORPAY_UPI_URL: '' });
     expect(getActiveSupportUrl()).toBe(
-      'https://ai-context-companion.vercel.app/#support'
+      SUPPORT_CONFIG.SUPPORT_PAGE_URL
     );
   });
 });
