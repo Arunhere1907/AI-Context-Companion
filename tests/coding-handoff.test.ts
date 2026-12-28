@@ -317,6 +317,101 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(progress.runInstructions).toEqual(['npm run lint', 'npm run test', 'npm test']);
   });
 
+  it('preserves prose boundary words inside quoted command arguments', () => {
+    const progress = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Quoted arguments',
+        url: 'https://chatgpt.com/chat/6',
+        model: null,
+        structured: true,
+        messages: [
+          {
+            role: 'assistant',
+            text: 'pytest -k "foo and bar"\npython -m pytest -k "a or b"',
+          },
+        ],
+      },
+      1000,
+    );
+
+    expect(progress.runInstructions).toEqual([
+      'pytest -k "foo and bar"',
+      'python -m pytest -k "a or b"',
+    ]);
+  });
+
+  it('accepts bare supported executables without treating executable mentions as commands', () => {
+    const pytest = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Bare pytest',
+        url: 'https://chatgpt.com/chat/7',
+        model: null,
+        structured: true,
+        messages: [{ role: 'assistant', text: 'pytest' }],
+      },
+      1000,
+    );
+    const yarn = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Bare yarn',
+        url: 'https://chatgpt.com/chat/8',
+        model: null,
+        structured: true,
+        messages: [{ role: 'assistant', text: '`yarn`' }],
+      },
+      1000,
+    );
+    const prose = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Executable prose',
+        url: 'https://chatgpt.com/chat/9',
+        model: null,
+        structured: true,
+        messages: [
+          {
+            role: 'assistant',
+            text: 'The npm command is installed.\nGo ahead and run the tests.\nPython 3.11 has pytest support.',
+          },
+        ],
+      },
+      1000,
+    );
+
+    expect(pytest.runInstructions).toEqual(['pytest']);
+    expect(yarn.runInstructions).toEqual(['yarn']);
+    expect(prose.runInstructions).toEqual([]);
+  });
+
+  it('accepts command list markers, shell prompts, and labels', () => {
+    const progress = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Command formats',
+        url: 'https://chatgpt.com/chat/10',
+        model: null,
+        structured: true,
+        messages: [
+          {
+            role: 'assistant',
+            text: '- npm test\n1. pnpm run lint\n$ npm run build\nCommand: yarn test',
+          },
+        ],
+      },
+      1000,
+    );
+
+    expect(progress.runInstructions).toEqual([
+      'npm test',
+      'pnpm run lint',
+      'npm run build',
+      'yarn test',
+    ]);
+  });
+
   it('selects the latest assistant checkpoint, ignores user checkpoints, and enforces the 4-message stale boundary', () => {
     const parsed = parseCheckpointReply(
       [

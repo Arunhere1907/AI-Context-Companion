@@ -57,7 +57,9 @@ export function parseCheckpointReply(
 }
 
 const RUN_EXECUTABLES = ['npm', 'pnpm', 'yarn', 'bun', 'npx', 'pytest', 'python', 'cargo', 'go'];
-const RUN_EXECUTABLE_RE = new RegExp(`\\b(?:${RUN_EXECUTABLES.join('|')})\\b`, 'i');
+const RUN_EXECUTABLE_RE = new RegExp(`\\b(?:${RUN_EXECUTABLES.join('|')})\\b`);
+const RUN_EXECUTABLE_SCAN_RE = new RegExp(`\\b(?:${RUN_EXECUTABLES.join('|')})\\b`, 'g');
+const RUN_COMMAND_RE = new RegExp(`\\b(?:${RUN_EXECUTABLES.join('|')})\\b[\\s\\S]*`);
 const INLINE_PROSE_BOUNDARIES = new Set([
   'and',
   'after',
@@ -118,70 +120,94 @@ function normalizeRunInstruction(value: string): string | null {
   }
 
   command = command.slice(executableIndex).trim();
-  const parts = command.split(/\s+/);
-  const proseIndex = parts.findIndex(
-    (part, index) => index > 0 && INLINE_PROSE_BOUNDARIES.has(part.toLowerCase().replace(/[.,!?]+$/, '')),
-  );
-  if (proseIndex > 0) {
-    parts.splice(proseIndex);
-  }
-  while (parts.length > 1) {
-    const last = parts.at(-1)!.replace(/^[([{'"]+|[\])}'".,!?:]+$/g, '').toLowerCase();
-    if (!INLINE_PROSE_BOUNDARIES.has(last)) break;
-    parts.pop();
+  let quote = '';
+  let boundaryIndex = -1;
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i];
+    if ((char === '"' || char === "'") && command[i - 1] !== '\\') {
+      quote = quote === char ? '' : quote || char;
+      continue;
+    }
+    if (quote || !/\s/.test(char)) continue;
+
+    let tokenStart = i + 1;
+    while (/\s/.test(command[tokenStart] || '')) tokenStart++;
+    let tokenEnd = tokenStart;
+    while (tokenEnd < command.length && !/\s/.test(command[tokenEnd])) tokenEnd++;
+    const token = command.slice(tokenStart, tokenEnd).replace(/^[([{'"]+|[\])}'".,!?:]+$/g, '').toLowerCase();
+    if (INLINE_PROSE_BOUNDARIES.has(token)) {
+      boundaryIndex = i;
+      break;
+    }
   }
 
-  command = parts.join(' ').replace(/`+$/g, '').trim();
-  if (parts.length === 1) return null;
-  return RUN_EXECUTABLE_RE.test(command) ? command : null;
+  if (boundaryIndex >= 0) command = command.slice(0, boundaryIndex).trim();
+  command = command.replace(/`+$/g, '').trim();
+  if (command.endsWith('.') && !command.endsWith('...')) command = command.slice(0, -1).trim();
+  return RUN_COMMAND_RE.test(command) ? command : null;
+}
+
+function isCommandPrefix(value: string): boolean {
+  return /^(?:(?:[-*]\s*|\d+[.)]\s*|[$>]\s*|(?:command|run)\s*:\s*)*)(?:(?:please\s+)?(?:run|execute|try|use))?$/i.test(
+    value.trim(),
+  );
+}
+
+function splitCommandSegments(text: string): Array<{ text: string; start: number }> {
+  const segments: Array<{ text: string; start: number }> = [];
+  let start = 0;
+  let quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if ((char === '"' || char === "'") && text[i - 1] !== '\\') {
+      quote = quote === char ? '' : quote || char;
+      continue;
+    }
+    if (quote) continue;
+
+    let separatorLength = 0;
+    if (text.startsWith('&&', i) || text.startsWith('||', i)) separatorLength = 2;
+    else if (char === '\n' || char === ';' || char === '|') separatorLength = 1;
+    if (!separatorLength) continue;
+
+    segments.push({ text: text.slice(start, i), start });
+    i += separatorLength - 1;
+    start = i + 1;
+  }
+  segments.push({ text: text.slice(start), start });
+  return segments;
 }
 
 function extractRunInstructions(text: string): string[] {
   const commands: string[] = [];
   const candidates: Array<{ start: number; command: string }> = [];
-  const backtickRanges: Array<{ start: number; end: number }> = [];
+
+  const scanSegment = (segment: string, offset: number, allowBareExecutable: boolean) => {
+    RUN_EXECUTABLE_SCAN_RE.lastIndex = 0;
+    for (const match of segment.matchAll(RUN_EXECUTABLE_SCAN_RE)) {
+      const start = match.index ?? 0;
+      const prefix = segment.slice(0, start);
+      if (allowBareExecutable ? prefix.trim() !== '' : !isCommandPrefix(prefix)) continue;
+
+      const candidate = segment.slice(start).match(RUN_COMMAND_RE)?.[0];
+      if (!candidate) continue;
+      const normalized = normalizeRunInstruction(candidate);
+      if (!normalized) continue;
+      candidates.push({ start: offset + start, command: normalized });
+    }
+  };
 
   for (const match of text.matchAll(/`([^`\n]+)`/g)) {
     const start = match.index ?? 0;
-    backtickRanges.push({ start, end: start + match[0].length });
-    for (const segment of match[1].split(/\s*(?:&&|\|\||[;|])\s*/)) {
-      candidates.push({ start, command: normalizeRunInstruction(segment) || '' });
+    const contentStart = start + 1;
+    for (const segment of splitCommandSegments(match[1])) {
+      scanSegment(segment.text, contentStart + segment.start, true);
     }
   }
 
-  let segmentStart = 0;
-  const separators = text.matchAll(/\r?\n|&&|\|\||[;|]/g);
-  for (let separator = separators.next(); !separator.done; separator = separators.next()) {
-    const segmentEnd = separator.value.index ?? segmentStart;
-    const segment = text.slice(segmentStart, segmentEnd);
-    const segmentOffset = segmentStart;
-    for (const match of segment.matchAll(
-      new RegExp(`\\b(?:${RUN_EXECUTABLES.join('|')})\\b(?:[ \\t]+[^\\s;|&\\n]+)*`, 'gi'),
-    )) {
-      const start = segmentOffset + (match.index ?? 0);
-      const end = start + match[0].length;
-      const insideBacktick = backtickRanges.some((range) => start >= range.start && end <= range.end);
-      if (insideBacktick) continue;
-
-      const prefix = segment.slice(0, match.index ?? 0).trim();
-      const allowedPrefix = prefix === '' || /(?:^|\s)(?:run|execute|try|use|please)\s*$/i.test(prefix);
-      if (allowedPrefix) candidates.push({ start, command: normalizeRunInstruction(match[0]) || '' });
-    }
-    segmentStart = segmentEnd + separator.value[0].length;
-  }
-
-  const finalSegment = text.slice(segmentStart);
-  for (const match of finalSegment.matchAll(
-    new RegExp(`\\b(?:${RUN_EXECUTABLES.join('|')})\\b(?:[ \\t]+[^\\s;|&\\n]+)*`, 'gi'),
-  )) {
-    const start = segmentStart + (match.index ?? 0);
-    const end = start + match[0].length;
-    const insideBacktick = backtickRanges.some((range) => start >= range.start && end <= range.end);
-    if (insideBacktick) continue;
-
-    const prefix = finalSegment.slice(0, match.index ?? 0).trim();
-    const allowedPrefix = prefix === '' || /(?:^|\s)(?:run|execute|try|use|please)\s*$/i.test(prefix);
-    if (allowedPrefix) candidates.push({ start, command: normalizeRunInstruction(match[0]) || '' });
+  const unquotedText = text.replace(/`[^`\n]*`/g, (quoted) => ' '.repeat(quoted.length));
+  for (const segment of splitCommandSegments(unquotedText)) {
+    scanSegment(segment.text, segment.start, false);
   }
 
   candidates.sort((a, b) => a.start - b.start);
