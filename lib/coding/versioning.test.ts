@@ -2,24 +2,26 @@ import { describe, expect, it } from 'vitest';
 import type { CodeArtifact } from './types';
 import { versionArtifacts } from './versioning';
 
-function makeArtifact(content: string, version = 1): CodeArtifact {
+function makeArtifact(content: string, version = 1, id = 'art-1'): CodeArtifact {
 	return {
-		id: 'art-1',
+		id,
 		path: 'x.ts',
-		language: 'ts',
+		lang: 'ts',
 		content,
+		source: 'chat-block',
 		version,
 		status: 'created',
-		timestamp: 1000,
+		updatedAt: 1000,
 	};
 }
 
 describe('versionArtifacts', () => {
 	it('counts duplicate line additions', () => {
-		const prev = [makeArtifact('run();', 1)];
-		const next = [makeArtifact('run();\nrun();', 2)];
+		const prev = [makeArtifact('run();', 1, 'art-1')];
+		const next = [makeArtifact('run();\nrun();', 1, 'incoming-1')];
 		const [res] = versionArtifacts(prev, next);
 
+		expect(res.id).toBe('art-1');
 		expect(res.status).toBe('modified');
 		expect(res.version).toBe(2);
 		expect(res.changeSummary).toBe('+1/-0 lines');
