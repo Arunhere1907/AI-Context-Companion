@@ -17,7 +17,7 @@ function decodeJsxId(text) {
 function compositionIds(root, errors) {
   // Resolve TypeScript after reading package.json so malformed JSON gets a concise CLI error.
   const ts = require('typescript');
-  const source = ts.createSourceFile('src/Root.tsx', root, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
+  const source = ts.createSourceFile('src/Root.tsx', root, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const ids = new Set();
   if (source.parseDiagnostics.length) {
     errors.push(`src/Root.tsx: ${source.parseDiagnostics[0].messageText}`);
@@ -39,6 +39,25 @@ function compositionIds(root, errors) {
     return ids;
   }
 
+  // Bind only Root.tsx so a local or shadowed name cannot stand in for an import.
+  const options = { noResolve: true, noLib: true, types: [] };
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = (file) => (file === source.fileName ? source : undefined);
+  const checker = ts.createProgram([source.fileName], options, host).getTypeChecker();
+
+  function hasImport(tagName, moduleName) {
+    const member = ts.isPropertyAccessExpression(tagName);
+    const binding = member ? tagName.expression : tagName;
+    const declarations = checker.getSymbolAtLocation(binding)?.declarations;
+    if (declarations?.length !== 1) return false;
+    const [declaration] = declarations;
+    if (ts.isTypeOnlyImportDeclaration(declaration)) return false;
+    if (ts.findAncestor(declaration, ts.isImportDeclaration)?.moduleSpecifier.text !== moduleName) return false;
+    // React.Fragment uses a default or namespace import. Other tags use named imports.
+    if (member) return ts.isImportClause(declaration) || ts.isNamespaceImport(declaration);
+    return ts.isImportSpecifier(declaration) && !declaration.propertyName;
+  }
+
   function visit(node) {
     if (ts.isParenthesizedExpression(node)) return visit(node.expression);
     if (ts.isJsxFragment(node)) return node.children.forEach(visit);
@@ -50,14 +69,27 @@ function compositionIds(root, errors) {
       return;
     }
     const name = tag.tagName.getText(source);
-    // Intrinsic elements such as <div id="..."> are unrelated to registrations.
-    if (ts.isJsxNamespacedName(tag.tagName) || (ts.isIdentifier(tag.tagName) && /^[a-z]|-/.test(name))) return;
-    if (['Folder', 'Fragment', 'React.Fragment'].includes(name)) {
-      if (ts.isJsxElement(node)) node.children.forEach(visit);
+    if (ts.isJsxNamespacedName(tag.tagName)) return;
+    if (ts.isIdentifier(tag.tagName) && /^[a-z]|-/.test(name)) {
+      // Inspect static JSX children, ignoring unrelated expressions such as {label}.
+      if (ts.isJsxElement(node)) {
+        for (const child of node.children) {
+          if (!ts.isJsxExpression(child)) visit(child);
+        }
+      }
+      return;
+    }
+    if (!['Composition', 'Folder', 'Fragment', 'React.Fragment'].includes(name)) {
+      errors.push(`src/Root.tsx: unsupported registration element <${name}>. Use <Composition> directly.`);
+      return;
+    }
+    const moduleName = name === 'Composition' || name === 'Folder' ? 'remotion' : 'react';
+    if (!hasImport(tag.tagName, moduleName)) {
+      errors.push(`src/Root.tsx: <${name}> must use a value import from '${moduleName}'.`);
       return;
     }
     if (name !== 'Composition') {
-      errors.push(`src/Root.tsx: unsupported registration element <${name}>. Use <Composition> directly.`);
+      if (ts.isJsxElement(node)) node.children.forEach(visit);
       return;
     }
 

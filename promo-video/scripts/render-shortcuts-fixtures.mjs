@@ -9,7 +9,9 @@ import { validateRenderShortcuts } from './validate-render-shortcuts.mjs';
 
 const script = fileURLToPath(new URL('./validate-render-shortcuts.mjs', import.meta.url));
 const scripts = { 'render:demo': 'remotion render src/index.ts Demo out/demo.mp4' };
-const root = 'export const RemotionRoot = () => <Composition id="Demo" />;';
+const compositionImport = "import { Composition } from 'remotion';";
+const root = `${compositionImport}
+export const RemotionRoot = () => <Composition id="Demo" />;`;
 const table = `### Render Shortcuts
 
 | Command | Composition | Output |
@@ -38,38 +40,47 @@ test('importing the validator does not run the CLI', () => {
   assert.equal(output, '');
 });
 
-test('the CLI validates the target package through ordinary and preserved external symlinks', (t) => {
+test('the CLI validates a package and reports unregistered targets', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'render-shortcuts-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const pkg = join(dir, 'video');
   const target = join(pkg, 'scripts', 'validate.mjs');
-  const link = join(dir, 'check.mjs');
   mkdirSync(join(pkg, 'scripts'), { recursive: true });
   mkdirSync(join(pkg, 'src'));
   copyFileSync(script, target);
-  symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(pkg, 'node_modules'), 'dir');
-  symlinkSync(target, link);
+  symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(pkg, 'node_modules'), 'junction');
   writeFileSync(join(pkg, 'package.json'), JSON.stringify({ scripts }));
-  writeFileSync(join(pkg, 'src/Root.tsx'), root);
   writeFileSync(join(pkg, 'README.md'), readme);
 
-  const invocations = [[target], [link], ['--preserve-symlinks-main', link]];
-  const options = { cwd: dir, encoding: 'utf8' };
-  for (const args of invocations) {
+  function checkInvocation(...args) {
+    const options = { cwd: dir, encoding: 'utf8' };
+    writeFileSync(join(pkg, 'src/Root.tsx'), root);
     assert.equal(execFileSync(process.execPath, args, options).trim(), 'Validated 1 render shortcut.');
-  }
 
-  writeFileSync(join(pkg, 'src/Root.tsx'), root.replace('Demo', 'Other'));
-  for (const args of invocations) {
+    writeFileSync(join(pkg, 'src/Root.tsx'), root.replace('Demo', 'Other'));
     const { status, stderr } = spawnSync(process.execPath, args, options);
     assert.equal(status, 1);
     assert.match(stderr, /\[render:demo\].*Demo.*not registered/);
   }
+
+  checkInvocation(target);
+  await t.test('ordinary and preserved external symlinks validate the target package', (t) => {
+    const link = join(dir, 'check.mjs');
+    try {
+      symlinkSync(target, link);
+    } catch (error) {
+      if (process.platform === 'win32' && error.code === 'EPERM') return t.skip('Windows denied file symlink creation');
+      throw error;
+    }
+    checkInvocation(link);
+    checkInvocation('--preserve-symlinks-main', link);
+  });
 });
 
 test('a matching shortcut passes without requiring a shortcut for every composition', () => {
   const result = validate({
-    root: `export const RemotionRoot = () => (<><Composition id="Extra" /><Composition id="Demo" /></>);`,
+    root: `${compositionImport}
+      export const RemotionRoot = () => (<><Composition id="Extra" /><Composition id="Demo" /></>);`,
   });
   assert.deepEqual(result, { count: 1, errors: [] });
 });
@@ -81,7 +92,8 @@ test('discovers new scripts, tolerates reordered rows and whitespace, and ignore
       'render:new-cut': ' remotion   render\t./src/index.ts NewCut  out/new.mp4 ',
       'preview:demo': 'remotion render src/index.ts Demo out/preview.mp4 --scale=0.5',
     },
-    root: `export const RemotionRoot = () => {
+    root: `${compositionImport}
+    export const RemotionRoot = () => {
       return (
         <>
           <Composition id="Demo" />
@@ -119,7 +131,8 @@ test('discovers new scripts, tolerates reordered rows and whitespace, and ignore
 
 test('comments, unrelated IDs and unused JSX cannot register a shortcut target', () => {
   const { errors } = validate({
-    root: `const unused = <Composition id="Demo" />;
+    root: `${compositionImport}
+      const unused = <Composition id="Demo" />;
       export const RemotionRoot = () => (
         <>
           {/* <Composition id="Demo" /> */}
@@ -132,6 +145,51 @@ test('comments, unrelated IDs and unused JSX cannot register a shortcut target',
   });
   assert.equal(errors.length, 1);
   assert.match(errors[0], /\[render:demo\].*Demo.*not registered.*src\/Root\.tsx/);
+});
+
+test('nested intrinsic elements expose static registrations but ignore expressions and namespaced subtrees', () => {
+  const result = validate({
+    root: `${compositionImport}
+      export const RemotionRoot = () => (
+        <div>
+          {flag && <Composition id={dynamic} />}
+          <svg:path><Composition id={dynamic} /></svg:path>
+          <section><Composition id="Demo" /></section>
+        </div>
+      );`,
+  });
+  assert.deepEqual(result, { count: 1, errors: [] });
+});
+
+test('Composition must be a value import from remotion, with no local shadowing', () => {
+  for (const input of [
+    root.replace(compositionImport, ''),
+    root.replace(compositionImport, 'const Composition = () => null;'),
+    root.replace('remotion', 'other'),
+    root.replace('import {', 'import type {'),
+    root.replace('{ Composition }', '{ Folder as Composition }'),
+    root.replace('()', '({ Composition })'),
+  ]) {
+    const { errors } = validate({ root: input });
+    assert.match(errors.join('\n'), /<Composition>.*remotion/, input);
+    assert.match(errors.join('\n'), /\[render:demo\].*Demo.*not registered/, input);
+  }
+});
+
+test('only imported Remotion and React wrappers expose their children', () => {
+  for (const [tag, binding] of [
+    ['Folder', "import { Folder } from 'remotion';"],
+    ['Fragment', "import { Fragment } from 'react';"],
+    ['React.Fragment', "import React from 'react';"],
+    ['React.Fragment', "import * as React from 'react';"],
+  ]) {
+    const wrapped = root.replace('<Composition id="Demo" />', `<${tag}><Composition id="Demo" /></${tag}>`);
+    assert.deepEqual(validate({ root: binding + wrapped }), { count: 1, errors: [] }, binding);
+    const local = tag === 'React.Fragment' ? 'const React = { Fragment: () => null };' : `const ${tag} = () => null;`;
+    const { errors } = validate({ root: local + wrapped });
+    assert.ok(errors[0]?.includes(`<${tag}>`), tag);
+    assert.match(errors.join('\n'), /\[render:demo\].*Demo.*not registered/);
+  }
 });
 
 test('a Composition with duplicate id attributes cannot register its first id', () => {
@@ -164,7 +222,8 @@ test('expression IDs use JavaScript string escapes and keep character references
 
 test('unsupported wrappers and aliases are named alongside supported registrations', () => {
   const { errors } = validate({
-    root: `import { Composition as Comp } from 'remotion';
+    root: `import { Composition, Composition as Comp, Folder } from 'remotion';
+      import React, { Fragment } from 'react';
       const Wrapper = () => <Composition id="Hidden" />;
       export const RemotionRoot = () => (
         <Folder name="Examples">
