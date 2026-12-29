@@ -101,7 +101,12 @@ function compositionIds(root, errors) {
       errors.push('src/Root.tsx: each Composition needs exactly one static string id and no spread attributes.');
       return;
     }
-    ids.add(ts.isStringLiteral(id) ? decodeJsxId(id.text) : value.text);
+    const decodedId = ts.isStringLiteral(id) ? decodeJsxId(id.text) : value.text;
+    if (ids.has(decodedId)) {
+      errors.push(`src/Root.tsx: duplicate Composition id "${decodedId}".`);
+      return;
+    }
+    ids.add(decodedId);
   }
 
   visit(jsx);
