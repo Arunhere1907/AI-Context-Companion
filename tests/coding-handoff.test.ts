@@ -233,6 +233,67 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(parsed!.capturedAt).toBe(9000);
   });
 
+  it('preserves file-change notes from single and multiline checkpoint fields', () => {
+    const single = parseCheckpointReply(
+      [
+        {
+          role: 'assistant',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: Parse CSV\nstack: TypeScript\ndone: Added tests\nfiles_changed: parser.ts - fixed CSV quoting\n<<<END_HANDOFF_STATUS>>>',
+        },
+      ],
+      9000,
+    );
+    expect(single?.filesChanged).toEqual(['parser.ts - fixed CSV quoting']);
+    expect(single?.confidence).toBe('high');
+
+    const multiline = parseCheckpointReply(
+      [
+        {
+          role: 'assistant',
+          text: [
+            '<<<HANDOFF_STATUS>>>',
+            'goal: Parse CSV',
+            'files_changed:',
+            '- parser.ts - fixed CSV quoting',
+            '  and handles escaped delimiters',
+            '- tests/parser.test.ts - added regression coverage',
+            '<<<END_HANDOFF_STATUS>>>',
+          ].join('\n'),
+        },
+      ],
+      9000,
+    );
+    expect(multiline?.filesChanged).toEqual([
+      'parser.ts - fixed CSV quoting\nand handles escaped delimiters',
+      'tests/parser.test.ts - added regression coverage',
+    ]);
+  });
+
+  it('does not increase checkpoint confidence for absent or empty file-change information', () => {
+    const parse = (filesChangedLine: string) =>
+      parseCheckpointReply(
+        [
+          {
+            role: 'assistant',
+            text: `<<<HANDOFF_STATUS>>>\ngoal: Parse CSV\nstack: TypeScript\ndone: Added tests\n${filesChangedLine}<<<END_HANDOFF_STATUS>>>`,
+          },
+        ],
+        9000,
+      );
+
+    const absent = parse('');
+    const empty = parse('files_changed: \n');
+    const emptyList = parse('files_changed: ; \n');
+    const usable = parse('files_changed: parser.ts - fixed CSV quoting\n');
+    expect(absent?.filesChanged).toEqual([]);
+    expect(empty?.filesChanged).toEqual([]);
+    expect(emptyList?.filesChanged).toEqual([]);
+    expect(absent?.confidence).toBe('medium');
+    expect(empty?.confidence).toBe('medium');
+    expect(emptyList?.confidence).toBe('medium');
+    expect(usable?.confidence).toBe('high');
+  });
+
   it('returns null when only a user-authored checkpoint exists', () => {
     const parsed = parseCheckpointReply(
       [
@@ -310,6 +371,58 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(capsule.text).toContain('````ts');
     expect(capsule.text).toContain('<\\/handoff_data>');
     expect(capsule.text).not.toContain('sk-ant-api03-fake');
+  });
+
+  it('renders file-change notes in XML and Markdown progress without treating them as artifacts', () => {
+    const progress = parseCheckpointReply(
+      [
+        {
+          role: 'assistant',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: Parse CSV\nstack: TypeScript\ndone: Added tests\nfiles_changed: parser.ts - fixed CSV quoting\n<<<END_HANDOFF_STATUS>>>',
+        },
+      ],
+      9000,
+    )!;
+
+    const render = (targetProvider: 'claude' | 'chatgpt') =>
+      renderCodingCapsule({
+        chatId: 'claude:/chat/1',
+        provider: 'claude',
+        targetProvider,
+        progress,
+        artifacts: [],
+      });
+
+    const xml = render('claude');
+    const markdown = render('chatgpt');
+    expect(xml.text).toContain('<progress>');
+    expect(xml.text).toContain('Files changed (notes):\n- parser.ts - fixed CSV quoting');
+    expect(markdown.text).toContain('## Progress State');
+    expect(markdown.text).toContain('Files changed (notes):\n- parser.ts - fixed CSV quoting');
+    expect(xml.files).toHaveLength(0);
+    expect(markdown.files).toHaveLength(0);
+
+    const olderProgress = {
+      goal: 'Older checkpoint',
+      stack: [],
+      done: [],
+      inProgress: [],
+      remaining: [],
+      errors: [],
+      decisions: [],
+      runInstructions: [],
+      source: 'heuristic' as const,
+      confidence: 'low' as const,
+      capturedAt: 9000,
+    };
+    const withoutNotes = renderCodingCapsule({
+      chatId: 'claude:/chat/1',
+      provider: 'claude',
+      targetProvider: 'chatgpt',
+      progress: olderProgress,
+      artifacts: [],
+    });
+    expect(withoutNotes.text).not.toContain('Files changed (notes):');
   });
 
   it('flags Claude [data-testid="file-card-block"] ZIP cards so user knows to drop the zip', () => {
