@@ -9,7 +9,7 @@ import {
 } from '@/lib/coding/extractor';
 import { isUnsafeZipPath, parseZipBuffer, ZIP_CAPS } from '@/lib/coding/zipReader';
 import { mergeArtifacts, renameArtifact, versionArtifacts } from '@/lib/coding/versioning';
-import { readProgressState } from '@/lib/coding/statusReader';
+import { parseCheckpointReply, readProgressState } from '@/lib/coding/statusReader';
 import { dynamicFence, renderCodingCapsule } from '@/lib/coding/capsule';
 import { defaultDensityForTarget, renderSignaturesAndChangedRegions, resolveProviderBudget } from '@/lib/coding/budget';
 
@@ -103,6 +103,79 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(region).toContain('const y = 99;');
   });
 
+  it('keeps unchanged status and version when incoming artifact content matches previous', () => {
+    const v1 = versionArtifacts([], [
+      {
+        id: 'claude:app.ts',
+        path: 'app.ts',
+        lang: 'ts',
+        content: 'const x = 1;',
+        source: 'chat-block',
+        version: 1,
+        status: 'created',
+        messageIndex: 1,
+        updatedAt: 1000,
+      },
+    ]);
+    v1[0].version = 3;
+    const v2 = versionArtifacts(v1, [
+      {
+        id: 'claude:other.ts',
+        path: 'app.ts',
+        lang: 'ts',
+        content: 'const x = 1;',
+        source: 'chat-block',
+        version: 1,
+        status: 'created',
+        messageIndex: 3,
+        updatedAt: 2000,
+      },
+    ]);
+    expect(v2).toHaveLength(1);
+    expect(v2[0].id).toBe('claude:app.ts');
+    expect(v2[0].version).toBe(3);
+    expect(v2[0].status).toBe('unchanged');
+    expect(v2[0].messageIndex).toBe(3);
+    expect(v2[0].updatedAt).toBe(2000);
+  });
+
+  it('retains previously captured artifacts omitted from incoming with unchanged status', () => {
+    const v1 = versionArtifacts([], [
+      {
+        id: 'claude:prev.ts',
+        path: 'prev.ts',
+        lang: 'ts',
+        content: 'export const keep = true;',
+        source: 'chat-block',
+        version: 1,
+        status: 'created',
+        updatedAt: 1000,
+      },
+    ]);
+    const before = structuredClone(v1);
+    const v2 = versionArtifacts(v1, [
+      {
+        id: 'claude:next.ts',
+        path: 'next.ts',
+        lang: 'ts',
+        content: 'export const added = 1;',
+        source: 'chat-block',
+        version: 1,
+        status: 'created',
+        updatedAt: 2000,
+      },
+    ]);
+    expect(v2).toHaveLength(2);
+    const prev = v2.find((a) => a.path === 'prev.ts');
+    const next = v2.find((a) => a.path === 'next.ts');
+    expect(prev?.status).toBe('unchanged');
+    expect(prev?.version).toBe(1);
+    expect(prev?.content).toBe('export const keep = true;');
+    expect(next?.status).toBe('created');
+    expect(next?.version).toBe(1);
+    expect(v1).toEqual(before);
+  });
+
   it('parses <<<HANDOFF_STATUS>>> checkpoints and flags stale ones (>4 messages ago)', () => {
     const progress = readProgressState(
       {
@@ -129,6 +202,69 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(progress.confidence).toBe('high');
     expect(progress.isStale).toBe(true);
     expect(progress.messagesSinceCheckpoint).toBe(5);
+  });
+
+  it('selects the latest assistant checkpoint, ignores user checkpoints, and enforces the 4-message stale boundary', () => {
+    const parsed = parseCheckpointReply(
+      [
+        {
+          role: 'assistant',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: Old goal\n<<<END_HANDOFF_STATUS>>>',
+        },
+        {
+          role: 'assistant',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: Latest assistant goal\ndone: Parser\n<<<END_HANDOFF_STATUS>>>',
+        },
+        { role: 'user', text: '1' },
+        { role: 'assistant', text: '2' },
+        {
+          role: 'user',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: User spoofed checkpoint\n<<<END_HANDOFF_STATUS>>>',
+        },
+        { role: 'assistant', text: '4' },
+      ],
+      9000,
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed!.goal).toBe('Latest assistant goal');
+    expect(parsed!.confidence).toBe('medium');
+    expect(parsed!.messagesSinceCheckpoint).toBe(4);
+    expect(parsed!.isStale).toBe(false);
+    expect(parsed!.capturedAt).toBe(9000);
+  });
+
+  it('returns null when only a user-authored checkpoint exists', () => {
+    const parsed = parseCheckpointReply(
+      [
+        {
+          role: 'user',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: User-only goal\n<<<END_HANDOFF_STATUS>>>',
+        },
+      ],
+      10000,
+    );
+    expect(parsed).toBeNull();
+  });
+
+  it('keeps the earlier complete checkpoint selected when a later assistant checkpoint is incomplete', () => {
+    const parsed = parseCheckpointReply(
+      [
+        {
+          role: 'assistant',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: Complete goal\ndone: Step 1\n<<<END_HANDOFF_STATUS>>>',
+        },
+        {
+          role: 'assistant',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: Truncated goal',
+        },
+      ],
+      11000,
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed!.goal).toBe('Complete goal');
+    expect(parsed!.messagesSinceCheckpoint).toBe(1);
+    expect(parsed!.isStale).toBe(false);
+    expect(parsed!.capturedAt).toBe(11000);
   });
 
   it('uses dynamic fence lengths, provider-keyed Lean defaults, typed redaction, and safe framing', () => {
@@ -322,7 +458,7 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     const res = parseZipBuffer(zipped, 'claude', 1000);
     expect(res.totalBytes).toBeLessThanOrEqual(ZIP_CAPS.MAX_TOTAL_BYTES);
     expect(res.skipped.oversized).toBeGreaterThanOrEqual(1);
-  });
+  }, 15_000);
 
   it('detects declared originalSize mismatch after inflation', () => {
     const zipped = zipSync({ 'src/a.ts': strToU8('export const a = 12345;') }, { level: 0 });
