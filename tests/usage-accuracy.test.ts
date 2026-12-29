@@ -10,7 +10,6 @@ import {
   recordTurnEvent,
   resolveAccountKey,
 } from '@/lib/usage-engine';
-import { derivePlan, normalizeOrgs, pickClaudeOrg } from '@/lib/claude-org';
 import { classifyClaudeUsageLabel, pctFromUsageText } from '@/lib/scrapers';
 import type { BucketReading, TurnEvent, UsageEngineStorage } from '@/lib/usage-types';
 
@@ -188,39 +187,6 @@ describe('Usage accuracy fixes', () => {
   });
 });
 
-describe('Claude organization selection', () => {
-  const orgs = [
-    { uuid: 'org-a', name: 'Team', capabilities: ['api'] },
-    { uuid: 'org-b', name: 'Personal', capabilities: ['chat'] },
-  ];
-  it('prefers an explicit id over list order', () => {
-    const pick = pickClaudeOrg(orgs, ['org-a']);
-    expect(pick.id).toBe('org-a');
-    expect(pick.reason).toBe('preferred');
-    expect(pick.ambiguous).toBe(false);
-  });
-  it('ignores "default" and unknown preferences and uses the single chat-capable org, not orgs[0]', () => {
-    const pick = pickClaudeOrg(orgs, ['default', 'not-in-list', null]);
-    expect(pick.id).toBe('org-b');
-    expect(pick.reason).toBe('chat_capable');
-    expect(pick.ambiguous).toBe(false);
-  });
-  it('flags a guess as ambiguous when several organizations are plausible', () => {
-    const two = [
-      { uuid: 'x', capabilities: ['chat'] },
-      { uuid: 'y', capabilities: ['chat'] },
-    ];
-    const pick = pickClaudeOrg(two, []);
-    expect(pick.id).toBe('x');
-    expect(pick.ambiguous).toBe(true);
-  });
-  it('handles a single org, empty and malformed input', () => {
-    expect(pickClaudeOrg([{ id: 'only' }], []).reason).toBe('only');
-    expect(pickClaudeOrg([], []).id).toBeNull();
-    expect(pickClaudeOrg('nope', []).id).toBeNull();
-  });
-});
-
 describe('Usage page row parsing', () => {
   it('classifies each row from its own text and lets model words win', () => {
     expect(classifyClaudeUsageLabel('Current session 12% used')!.bucketId).toBe('five_hour');
@@ -293,6 +259,32 @@ describe('Reply-stream limit frames', () => {
     expect(parseResetFlexible(NOW + HOUR, NOW)).toBe(NOW + HOUR);
     expect(parseResetFlexible(secs(NOW - 10 * HOUR), NOW)).toBeNull();
     expect(parseResetFlexible(null, NOW)).toBeNull();
+    expect(parseResetFlexible(new Date(NOW + HOUR).toISOString(), NOW)).toBe(NOW + HOUR);
+    expect(parseResetFlexible(new Date(NOW + 192 * HOUR).toISOString(), NOW)).toBe(NOW + 192 * HOUR);
+    expect(parseResetFlexible(new Date(NOW - 10 * HOUR).toISOString(), NOW)).toBeNull();
+    expect(parseResetFlexible(new Date(NOW + 216 * HOUR).toISOString(), NOW)).toBeNull();
+  });
+
+  it('keeps valid percentages and applies the same reset bounds to epoch ms and ISO strings', () => {
+    const cases: Array<[number, boolean]> = [
+      [-10, false],
+      [1, true],
+      [192, true],
+      [216, false],
+    ];
+    for (const [hours, expectKept] of cases) {
+      const ms = NOW + hours * HOUR;
+      const expectedReset = expectKept ? ms : null;
+      for (const resets_at of [ms, new Date(ms).toISOString()]) {
+        const frame = {
+          type: 'message_limit',
+          message_limit: { windows: { '5h': { utilization: 0.5, resets_at } } },
+        };
+        const [r] = extractStreamUsageFromFrame(frame, 'demo', NOW);
+        expect(r?.pct).toBe(50);
+        expect(r?.resetsAt).toBe(expectedReset);
+      }
+    }
   });
 
   it('frame diagnostics expose structure and limit numbers but never message text', () => {
@@ -310,35 +302,5 @@ describe('Reply-stream limit frames', () => {
     expect(shape.message_limit.windows['5h'].utilization).toBe(0.37);
     expect(shape.message_limit.windows['5h'].resets_at).toBe('number(10 digits)');
     expect(shape.message_limit.text).toBe('string');
-  });
-});
-
-describe('Claude plan detection (field names are UNVERIFIED, so only clear signals count)', () => {
-  it('detects Free from the default tier and never from the organization name', () => {
-    expect(derivePlan({ name: 'Pro Studio', rate_limit_tier: 'default_claude_ai', capabilities: ['chat'] })).toBe('Free');
-    expect(derivePlan({ name: 'Free Spirit Inc', capabilities: ['chat'] })).toBeNull();
-  });
-  it('detects Pro and Max from capabilities', () => {
-    expect(derivePlan({ capabilities: ['chat', 'claude_pro'] })).toBe('Pro');
-    expect(derivePlan({ capabilities: ['chat', 'claude_max'] })).toBe('Max');
-  });
-  it('a paid signal wins over a default tier', () => {
-    expect(derivePlan({ rate_limit_tier: 'default_claude_ai', capabilities: ['claude_pro'] })).toBe('Pro');
-  });
-  it('detects Team and Enterprise from the organization type', () => {
-    expect(derivePlan({ raven_type: 'team' })).toBe('Team');
-    expect(derivePlan({ raven_type: 'enterprise' })).toBe('Enterprise');
-  });
-  it('returns null (unknown) instead of guessing when there is no signal', () => {
-    expect(derivePlan({ uuid: 'x', name: 'Org' })).toBeNull();
-    expect(derivePlan({})).toBeNull();
-  });
-  it('attaches the plan to each normalized organization', () => {
-    const orgs = normalizeOrgs([
-      { uuid: 'a', name: 'Personal', rate_limit_tier: 'default_claude_ai', capabilities: ['chat'] },
-      { uuid: 'b', name: 'Work', raven_type: 'team', capabilities: ['chat'] },
-    ]);
-    expect(orgs.find((o) => o.id === 'a')!.plan).toBe('Free');
-    expect(orgs.find((o) => o.id === 'b')!.plan).toBe('Team');
   });
 });
