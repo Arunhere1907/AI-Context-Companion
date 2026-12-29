@@ -18,7 +18,7 @@ function transcriptFor(messages: Message[]): string {
 
 function hasUnpairedSurrogate(text: string): boolean {
   return Array.from(text).some((char) => {
-    const code = char.charCodeAt(0);
+    const code = char.codePointAt(0) ?? 0;
     return code >= 0xd800 && code <= 0xdfff;
   });
 }
@@ -134,6 +134,8 @@ describe('local transcript size limit (#148)', () => {
     expect(transcript.length).toBeLessThanOrEqual(TRANSCRIPT_LIMIT);
     expect(transcript).toContain('omitted');
     expect(transcript).not.toContain('oldest-');
+    expect(transcript).toContain('middle-');
+    expect(transcript).toContain('newest-');
     expect(transcript.indexOf('middle-')).toBeLessThan(transcript.indexOf('newest-'));
   });
 
@@ -164,9 +166,13 @@ describe('local transcript size limit (#148)', () => {
   });
 
   it('does not split Unicode surrogate pairs at the truncation boundary', () => {
-    const transcript = transcriptFor([{ role: 'assistant', text: `${'u'.repeat(TRANSCRIPT_LIMIT)}😀end` }]);
+    const transcript = transcriptFor([
+      { role: 'assistant', text: `🧪${'u'.repeat(39_845)}😀${'x'.repeat(200)}` },
+    ]);
 
     expect(transcript.length).toBeLessThanOrEqual(TRANSCRIPT_LIMIT);
+    expect(transcript).toContain('🧪');
+    expect(transcript).not.toContain('😀');
     expect(hasUnpairedSurrogate(transcript)).toBe(false);
   });
 
@@ -180,6 +186,7 @@ describe('local transcript size limit (#148)', () => {
     expect(transcript.length).toBeLessThanOrEqual(TRANSCRIPT_LIMIT);
     expect(transcript).toContain('**ASSISTANT**:\n');
     expect(fences.length % 2).toBe(0);
+    expect(transcript).toContain('x'.repeat(100));
     expect(transcript).toContain('[Newest message shortened');
   });
 });

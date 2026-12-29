@@ -84,8 +84,8 @@ function markdownFenceState(text: string): { char: '`' | '~'; length: number; st
   return open;
 }
 
-function safePrefix(text: string, maxLength: number): string {
-  let end = Math.min(text.length, maxLength);
+function safePrefix(text: string, maxLength: number, reservedLength = 0): string {
+  let end = Math.min(text.length, maxLength - reservedLength);
   if (end > 0) {
     const last = text.charCodeAt(end - 1);
     if (last >= 0xd800 && last <= 0xdbff) end--;
@@ -97,15 +97,20 @@ function truncateNewestMessage(message: Message, maxLength: number): string {
   const label = `**${message.role.toUpperCase()}**:\n`;
   const contentLimit = maxLength - label.length - MESSAGE_TRUNCATION_NOTICE.length;
   let content = safePrefix(message.text, contentLimit);
-  const openFence = markdownFenceState(content);
+  let openFence = markdownFenceState(content);
   let fenceClose = '';
 
-  if (openFence) {
-    fenceClose = `\n${openFence.char.repeat(openFence.length)}`;
-    if (content.length + fenceClose.length > contentLimit) {
-      content = content.slice(0, openFence.start);
+  while (openFence) {
+    const requiredClose = `\n${openFence.char.repeat(openFence.length)}`;
+    content = safePrefix(message.text, contentLimit, requiredClose.length);
+    openFence = markdownFenceState(content);
+    if (!openFence) {
       fenceClose = '';
+      break;
     }
+
+    fenceClose = `\n${openFence.char.repeat(openFence.length)}`;
+    if (content.length + fenceClose.length <= contentLimit) break;
   }
 
   return `${label}${content}${fenceClose}${MESSAGE_TRUNCATION_NOTICE}`;
