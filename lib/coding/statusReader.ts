@@ -4,6 +4,17 @@ import type { ProgressState } from './types';
 
 const CHECKPOINT_RE = /<<<HANDOFF_STATUS>>>([\s\S]*?)<<<END_HANDOFF_STATUS>>>/;
 const STALE_MESSAGE_GAP = 4;
+const CHECKPOINT_FIELDS = new Set([
+  'goal',
+  'stack',
+  'done',
+  'in_progress',
+  'remaining',
+  'files_changed',
+  'known_errors',
+  'how_to_run',
+  'decisions',
+]);
 
 const splitList = (val: string): string[] =>
   val
@@ -26,8 +37,9 @@ export function parseCheckpointReply(
     let currentKey = '';
     for (const rawLine of body.split('\n')) {
       const kv = rawLine.match(/^([a-z_]+)\s*:\s*(.*)$/i);
-      if (kv) {
-        currentKey = kv[1].toLowerCase();
+      const key = kv?.[1].toLowerCase();
+      if (kv && key && CHECKPOINT_FIELDS.has(key)) {
+        currentKey = key;
         fields[currentKey] = kv[2].trim();
       } else if (currentKey && rawLine.trim()) {
         fields[currentKey] = `${fields[currentKey]}\n${rawLine.trim()}`.trim();
@@ -75,10 +87,7 @@ export function parseCheckpointReply(
   return null;
 }
 
-export function extractHeuristicProgress(
-  conv: Conversation,
-  now: number = Date.now(),
-): ProgressState {
+export function extractHeuristicProgress(conv: Conversation, now: number = Date.now()): ProgressState {
   const sec = extractHandoffSections(conv);
   const errors: Array<{ summary: string; lastCommand?: string }> = [];
   const runInstructions: string[] = [];
@@ -109,11 +118,7 @@ export function extractHeuristicProgress(
  * Merge checkpoint reply, Claude TurnStatus UI reader, and heuristic fallback.
  * Precedence: checkpoint-reply (high/medium) > ui-reader (medium) > heuristic (low).
  */
-export function readProgressState(
-  conv: Conversation,
-  now: number = Date.now(),
-  uiTasks: string[] = [],
-): ProgressState {
+export function readProgressState(conv: Conversation, now: number = Date.now(), uiTasks: string[] = []): ProgressState {
   const heuristic = extractHeuristicProgress(conv, now);
   const checkpoint = parseCheckpointReply(conv.messages, now);
   if (checkpoint) {
