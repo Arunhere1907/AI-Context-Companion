@@ -198,6 +198,28 @@ test('a Composition with duplicate id attributes cannot register its first id', 
   assert.match(errors.join('\n'), /\[render:demo\].*Demo.*not registered/);
 });
 
+test('duplicate Composition IDs across separate elements fail after JSX decoding', () => {
+  const withLiteralDup = root.replace(
+    '<Composition id="Demo" />',
+    '<><Composition id="Demo" /><Composition id="Demo" /></>',
+  );
+  const literalResult = validate({ root: withLiteralDup });
+  assert.match(literalResult.errors.join('\n'), /src\/Root\.tsx: duplicate Composition id "Demo"/);
+
+  const withDecodedDup = root.replace(
+    '<Composition id="Demo" />',
+    '<><Composition id="Demo" /><Composition id="D&#101;mo" /></>',
+  );
+  const decodedResult = validate({ root: withDecodedDup });
+  assert.match(decodedResult.errors.join('\n'), /src\/Root\.tsx: duplicate Composition id "Demo"/);
+
+  const withDistinctIds = root.replace(
+    '<Composition id="Demo" />',
+    '<><Composition id="Demo" /><Composition id="Other" /></>',
+  );
+  assert.deepEqual(validate({ root: withDistinctIds }), { count: 1, errors: [] });
+});
+
 test('quoted JSX IDs decode decimal and hexadecimal character references', () => {
   for (const id of ['"Demo"', '"D&#101;mo"', "'D&#x65;mo'", '"&#68;&#x65;mo"']) {
     assert.deepEqual(validate({ root: root.replace('"Demo"', id) }), { count: 1, errors: [] }, id);
