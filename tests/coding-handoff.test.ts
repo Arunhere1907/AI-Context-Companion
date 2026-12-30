@@ -9,7 +9,7 @@ import {
 } from '@/lib/coding/extractor';
 import { isUnsafeZipPath, parseZipBuffer, ZIP_CAPS } from '@/lib/coding/zipReader';
 import { mergeArtifacts, renameArtifact, versionArtifacts } from '@/lib/coding/versioning';
-import { parseCheckpointReply, readProgressState } from '@/lib/coding/statusReader';
+import { extractHeuristicProgress, parseCheckpointReply, readProgressState } from '@/lib/coding/statusReader';
 import { dynamicFence, renderCodingCapsule } from '@/lib/coding/capsule';
 import { defaultDensityForTarget, renderSignaturesAndChangedRegions, resolveProviderBudget } from '@/lib/coding/budget';
 
@@ -202,6 +202,214 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(progress.confidence).toBe('high');
     expect(progress.isStale).toBe(true);
     expect(progress.messagesSinceCheckpoint).toBe(5);
+  });
+
+  it('preserves complete heuristic run instructions and distinct commands', () => {
+    const progress = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Build',
+        url: 'https://chatgpt.com/chat/1',
+        model: null,
+        structured: true,
+        messages: [
+          { role: 'assistant', text: 'pnpm run build' },
+          { role: 'assistant', text: 'npm run test' },
+          { role: 'assistant', text: 'python -m pytest' },
+        ],
+      },
+      1000,
+    );
+
+    expect(progress.runInstructions).toEqual(['pnpm run build', 'npm run test', 'python -m pytest']);
+  });
+
+  it('extracts multiple inline and standalone commands while deduplicating repeated commands', () => {
+    const progress = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Tests',
+        url: 'https://chatgpt.com/chat/2',
+        model: null,
+        structured: true,
+        messages: [
+          {
+            role: 'assistant',
+            text: 'Run `pnpm run lint --fix` before committing.\nThen run `npm run test -- --coverage`.\n\nnpm run test\npnpm run lint --fix',
+          },
+          { role: 'assistant', text: 'Use pytest -q tests/test_example.py to verify.' },
+        ],
+      },
+      1000,
+    );
+
+    expect(progress.runInstructions).toEqual([
+      'pnpm run lint --fix',
+      'npm run test -- --coverage',
+      'npm run test',
+      'pytest -q tests/test_example.py',
+    ]);
+  });
+
+  it('keeps the four distinct run instruction limit', () => {
+    const progress = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Commands',
+        url: 'https://chatgpt.com/chat/3',
+        model: null,
+        structured: true,
+        messages: [
+          { role: 'assistant', text: 'npm run one\npnpm run two\nyarn test\nbun run three\ncargo test --workspace\ngo test ./...' },
+        ],
+      },
+      1000,
+    );
+
+    expect(progress.runInstructions).toEqual([
+      'yarn test',
+      'bun run three',
+      'cargo test --workspace',
+      'go test ./...',
+    ]);
+  });
+
+  it('extracts chained backticks and preserves comma-containing arguments', () => {
+    const progress = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Verification',
+        url: 'https://chatgpt.com/chat/4',
+        model: null,
+        structured: true,
+        messages: [
+          {
+            role: 'assistant',
+            text: '`npm run lint && npm run test`\nRun npm test -- --testNamePattern=foo,bar\nThe npm command is installed.',
+          },
+        ],
+      },
+      1000,
+    );
+
+    expect(progress.runInstructions).toEqual([
+      'npm run lint',
+      'npm run test',
+      'npm test -- --testNamePattern=foo,bar',
+    ]);
+  });
+
+  it('extracts plain command chains and ignores trailing status prose', () => {
+    const progress = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Status',
+        url: 'https://chatgpt.com/chat/5',
+        model: null,
+        structured: true,
+        messages: [
+          { role: 'assistant', text: 'npm run lint && npm run test\nnpm test passed\nThe npm command is installed.' },
+        ],
+      },
+      1000,
+    );
+
+    expect(progress.runInstructions).toEqual(['npm run lint', 'npm run test', 'npm test']);
+  });
+
+  it('preserves prose boundary words inside quoted command arguments', () => {
+    const progress = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Quoted arguments',
+        url: 'https://chatgpt.com/chat/6',
+        model: null,
+        structured: true,
+        messages: [
+          {
+            role: 'assistant',
+            text: 'pytest -k "foo and bar"\npython -m pytest -k "a or b"',
+          },
+        ],
+      },
+      1000,
+    );
+
+    expect(progress.runInstructions).toEqual([
+      'pytest -k "foo and bar"',
+      'python -m pytest -k "a or b"',
+    ]);
+  });
+
+  it('accepts bare supported executables without treating executable mentions as commands', () => {
+    const pytest = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Bare pytest',
+        url: 'https://chatgpt.com/chat/7',
+        model: null,
+        structured: true,
+        messages: [{ role: 'assistant', text: 'pytest' }],
+      },
+      1000,
+    );
+    const yarn = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Bare yarn',
+        url: 'https://chatgpt.com/chat/8',
+        model: null,
+        structured: true,
+        messages: [{ role: 'assistant', text: '`yarn`' }],
+      },
+      1000,
+    );
+    const prose = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Executable prose',
+        url: 'https://chatgpt.com/chat/9',
+        model: null,
+        structured: true,
+        messages: [
+          {
+            role: 'assistant',
+            text: 'The npm command is installed.\nGo ahead and run the tests.\nPython 3.11 has pytest support.',
+          },
+        ],
+      },
+      1000,
+    );
+
+    expect(pytest.runInstructions).toEqual(['pytest']);
+    expect(yarn.runInstructions).toEqual(['yarn']);
+    expect(prose.runInstructions).toEqual([]);
+  });
+
+  it('accepts command list markers, shell prompts, and labels', () => {
+    const progress = extractHeuristicProgress(
+      {
+        provider: 'chatgpt',
+        title: 'Command formats',
+        url: 'https://chatgpt.com/chat/10',
+        model: null,
+        structured: true,
+        messages: [
+          {
+            role: 'assistant',
+            text: '- npm test\n1. pnpm run lint\n$ npm run build\nCommand: yarn test',
+          },
+        ],
+      },
+      1000,
+    );
+
+    expect(progress.runInstructions).toEqual([
+      'npm test',
+      'pnpm run lint',
+      'npm run build',
+      'yarn test',
+    ]);
   });
 
   it('selects the latest assistant checkpoint, ignores user checkpoints, and enforces the 4-message stale boundary', () => {
@@ -524,5 +732,55 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(isExperimentalCodingSource('perplexity')).toBe(true);
     expect(isExperimentalCodingSource('grok')).toBe(true);
     expect(isExperimentalCodingSource('copilot')).toBe(true);
+  });
+
+  it('preserves leading spaces and tabs in single and multi-file code blocks while ignoring empty and short blocks', () => {
+    const doc = parseHtml(`
+      <div data-message-author-role="assistant">
+        <pre><code class="language-py"></code></pre>
+        <pre><code class="language-py"></code></pre>
+        <pre><code class="language-py"></code></pre>
+        <pre><code class="language-py"></code></pre>
+        <pre><code class="language-py"></code></pre>
+      </div>
+    `);
+    const codes = doc.querySelectorAll('code');
+    codes[0].textContent = '    first_call()\n    second_call()';
+    codes[1].textContent = '\tfirst_tab()\n\tsecond_tab()';
+    codes[2].textContent =
+      '# file: a.py\n    alpha()\n    beta()\n# file: b.py\n\tgamma()\n\tdelta()';
+    codes[3].textContent = '   \n\t   ';
+    codes[4].textContent = '    x = 1    ';
+
+    const { artifacts } = extractCodeArtifacts('chatgpt', doc, 1_000);
+    expect(artifacts).toHaveLength(4);
+    expect(artifacts[0].content).toBe('    first_call()\n    second_call()');
+    expect(artifacts[1].content).toBe('\tfirst_tab()\n\tsecond_tab()');
+    expect(artifacts[2].path).toBe('a.py');
+    expect(artifacts[2].content).toBe('    alpha()\n    beta()');
+    expect(artifacts[3].path).toBe('b.py');
+    expect(artifacts[3].content).toBe('\tgamma()\n\tdelta()');
+  });
+
+  it('preserves file path detection after leading blank lines and indented first multi-file markers', () => {
+    const doc = parseHtml(`
+      <div data-message-author-role="assistant">
+        <pre><code class="language-ts"></code></pre>
+        <pre><code class="language-py"></code></pre>
+      </div>
+    `);
+    const codes = doc.querySelectorAll('code');
+    codes[0].textContent = '\n/* file: src/main.ts */\n    export const value = 1;';
+    codes[1].textContent =
+      '  # file: a.py\n    alpha()\n    beta()\n# file: b.py\n\tgamma()\n\tdelta()';
+
+    const { artifacts } = extractCodeArtifacts('chatgpt', doc, 1_000);
+    expect(artifacts).toHaveLength(3);
+    expect(artifacts[0].path).toBe('src/main.ts');
+    expect(artifacts[0].content).toBe('\n/* file: src/main.ts */\n    export const value = 1;');
+    expect(artifacts[1].path).toBe('a.py');
+    expect(artifacts[1].content).toBe('    alpha()\n    beta()');
+    expect(artifacts[2].path).toBe('b.py');
+    expect(artifacts[2].content).toBe('\tgamma()\n\tdelta()');
   });
 });

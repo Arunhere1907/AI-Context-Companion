@@ -16,6 +16,7 @@ import {
   warnedItem,
 } from '@/lib/storage';
 import { pickClaudeOrg } from '@/lib/claude-org';
+import { SITE_URLS } from '@/lib/site';
 import { detectProvider, PROVIDER_IDS, PROVIDERS } from '@/lib/providers';
 import { usageFor } from '@/lib/usage';
 import { improvePrompt } from '@/lib/improve';
@@ -941,10 +942,10 @@ export default defineBackground(() => {
   browser.windows?.onFocusChanged?.addListener(() => void updateBadge());
   browser.permissions?.onAdded?.addListener(() => void syncStreamScript());
   browser.permissions?.onRemoved?.addListener(() => void syncStreamScript());
-  browser.runtime.setUninstallURL?.('https://ai-context-companion.vercel.app/uninstall').catch(() => {});
+  browser.runtime.setUninstallURL?.(SITE_URLS.uninstall).catch(() => {});
   browser.runtime.onInstalled.addListener(async (details) => {
     updateBadge();
-    browser.runtime.setUninstallURL?.('https://ai-context-companion.vercel.app/uninstall').catch(() => {});
+    browser.runtime.setUninstallURL?.(SITE_URLS.uninstall).catch(() => {});
     if (details?.reason === 'install') {
       browser.tabs.create({ url: browser.runtime.getURL('/welcome.html') });
     } else if (details?.reason === 'update') {
