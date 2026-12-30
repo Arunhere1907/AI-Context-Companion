@@ -1,3 +1,4 @@
+
 # Architecture
 
 AI Context Companion is a **local-first Manifest V3 Chrome extension** built with WXT and React, paired with an independent **Next.js 16 website (`landing/`)** and an independent **Remotion video studio (`promo-video/`)**.
@@ -57,14 +58,17 @@ flowchart TB
 ## 3. Core Modules (`lib/`)
 
 ### Provider Detection & DOM Scraping
+
 - `lib/providers.ts` defines the 7 supported providers (`chatgpt`, `claude`, `gemini`, `perplexity`, `grok`, `deepseek`, `copilot`), their hostnames, and new-chat URLs.
 - `lib/scrapers.ts` extracts ordered user/assistant turns per provider using resilient selector fallbacks.
 
 ### Usage Tracking (`lib/usage-engine.ts`, `lib/usage.ts`, `lib/estimator.ts`, `lib/stream-proto.ts`)
+
 - **Claude**: Reads session utilization and reset times from `claude.ai` endpoints (`claudeEndpointOptIn`) and/or reply stream headers (`claudeStreamOptIn`) with multi-organization support (`lib/claude-org.ts`).
 - **Other Providers**: Tracks local turn counts against configurable rolling windows and limits in Settings (`DEFAULT_SETTINGS.limits`). These are local estimates, not official provider API readings.
 
 ### Prompt Improver (`lib/improve.ts`, `lib/llm.ts`)
+
 - Supports 4 presets (`Clear`, `Code`, `Structured`, `Concise`), model-aware formatting (XML for Claude, Markdown otherwise), and automatic fencing of unformatted code.
 - Runs offline via local rule-based heuristics (`llmProvider: 'local'`) or sends the **secret-scrubbed** prompt to the user's chosen BYOK provider (`gemini`, `groq`, `openai`, `anthropic`).
 
@@ -85,15 +89,21 @@ flowchart LR
   ChatDOM["Chat Code Blocks"] -->|"extractor.ts"| Artifacts["Versioned CodeArtifact[] (versioning.ts)"]
   Zip["Optional Local .zip"] -->|"zipReader.ts (fflate + caps + sanitize.ts)"| Artifacts
   ChatDOM -->|"checkpoint.ts / statusReader.ts"| Progress["ProgressState (checkpoint-reply / TurnStatus / heuristic)"]
-  Artifacts -->|"budget.ts + repoMap.ts"| Trimmed["Provider-Budgeted Files (Lean / Full)"]
-  Progress --> Capsule["capsule.ts (<handoff_data untrusted='true'>)"]
-  Trimmed --> Capsule
+  Artifacts -->|"capsule.ts"| Budget["budget.ts (budgetArtifacts + buildAsciiTree)"]
+  Progress --> Budget
+  Budget -->|"Provider budget + remaining capacity"| Selection["File selection and representation"]
+  Selection -->|"Full contents fit"| Full["Full file"]
+  Selection -->|"Reduced contents fit"| Reduced["Signatures + changed regions"]
+  Selection -->|"Neither representation fits"| Omitted["Omitted file"]
+  Full --> Capsule["capsule.ts (<handoff_data untrusted='true'>)"]
+  Reduced --> Capsule
+  Omitted --> Capsule
   Capsule -->|"background.ts -> IndexedDB"| Snapshot["7-Day Snapshot (storage.ts)"]
   Capsule -->|"Copy / Insert"| Composer["Target AI Composer (Unsent)"]
 ```
 
 - **ZIP Safety (`lib/coding/zipReader.ts`)**: Uses `fflate` streaming `Unzip` with hard caps (`25 MB` compressed input, `200 KB` per file, `2000` files max, `20 MB` total inflated bytes), rejects unsafe paths (`..`, leading `/`, `\`, drive letters, null bytes), skips `node_modules/`, `.git/`, lockfiles, `.env*`, and binaries, and scrubs secrets (`lib/coding/sanitize.ts`).
-- **Token Budgeting (`lib/coding/budget.ts`)**: Uses `chars/4` estimates (`lib/tokens.ts`) against per-provider budgets (`Lean` default for non-Claude targets, `Full` for Claude), keeping progress/errors and changed files first and compressing unchanged files to signatures + changed regions (`repoMap.ts`).
+- **Token Budgeting (`lib/coding/budget.ts`)**: `capsule.ts` calls `budgetArtifacts()` to allocate the target provider's configured token budget. It first reserves capacity for progress information and the capsule wrapper. Files are then considered in priority order: modified files first, created files second, and unchanged files third, with newest files first within each group. For each file, the allocator checks whether its complete contents fit within the remaining budget. If they fit, the file is included in full. Otherwise, it attempts a reduced representation containing top-level signatures and changed regions with up to three lines of surrounding context. If that representation also exceeds the remaining budget, the file is omitted. This means modified files can also appear in reduced form or be omitted when capacity is insufficient. The estimator in `lib/tokens.ts` uses approximately four characters per token outside triple-backtick fenced blocks and three characters per token inside them. Each estimate is rounded up separately before being added together. `buildAsciiTree()` is also implemented in `lib/coding/budget.ts`.
 - **Storage & Isolation (`lib/coding/storage.ts`)**: Content scripts send snapshots via runtime messaging to the background service worker, which writes to extension-origin IndexedDB (`ai_cc_coding_v1`), never page-origin `localStorage`/`IndexedDB`.
 
 ---

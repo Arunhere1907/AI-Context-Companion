@@ -11,19 +11,23 @@ const MOOD_LABELS: Record<number, string> = {
 export async function POST(req: Request) {
   let body: { rating?: unknown; comment?: unknown; name?: unknown };
   try {
+
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
   }
 
-  const rating = Number(body?.rating);
+  const rating: unknown = body?.rating;
   const comment = typeof body?.comment === 'string' ? body.comment.trim().slice(0, 2000) : '';
   const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : '';
 
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+  // No coercion: Number() would turn true into 1 and [5] into 5.
+  if (typeof rating !== 'number' || !Number.isInteger(rating) || rating < 1 || rating > 5) {
     return NextResponse.json({ error: 'Please select a valid rating (1-5).' }, { status: 400 });
   }
 
+
+  
   const accessKey =
     process.env.WEB3FORMS_ACCESS_KEY || process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY;
 
