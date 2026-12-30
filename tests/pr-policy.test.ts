@@ -175,6 +175,127 @@ describe('Phase 4 PR Policy & Label Sync', () => {
     expect(res.preservedCount).toBe(1);
   });
 
+  it('renames lowercase difficulty labels to Easy, Medium, and Hard in place and is idempotent on re-sync', async () => {
+    const yamlText = fs.readFileSync('.github/labels.yml', 'utf8');
+    const parsed = parseAndValidateLabelsYaml(yamlText);
+    const names = parsed.map((l: any) => l.name);
+
+    expect(names).toContain('Easy');
+    expect(names).toContain('Medium');
+    expect(names).toContain('Hard');
+    expect(names).not.toContain('easy');
+    expect(names).not.toContain('medium');
+    expect(names).not.toContain('hard');
+
+    const lowercaseExisting = [
+      {
+        name: 'easy',
+        color: '2da44e',
+        description: 'Small task with a clear starting point and a focused check',
+      },
+      {
+        name: 'medium',
+        color: 'bf8700',
+        description: 'Involves understanding related code paths or several edge cases',
+      },
+      {
+        name: 'hard',
+        color: 'cf222e',
+        description: 'Requires deeper investigation or careful work across components',
+      },
+      {
+        name: 'wocs',
+        color: '0052cc',
+        description: 'Contribution under Winter of Social Code (WoCS)',
+      },
+      { name: 'level 1', color: 'bfd4f2', description: 'WoCS Level 1 contribution' },
+      { name: 'level 2', color: '7fa8e8', description: 'WoCS Level 2 contribution' },
+      { name: 'level 3', color: '3b76d4', description: 'WoCS Level 3 contribution' },
+    ];
+
+    const updateCalls: any[] = [];
+    const githubFirst = {
+      paginate: vi.fn(async (fn: any, p: any) => fn(p)),
+      rest: {
+        issues: {
+          listLabelsForRepo: vi.fn(async () => lowercaseExisting),
+          createLabel: vi.fn(async () => {}),
+          updateLabel: vi.fn(async (payload: any) => updateCalls.push(payload)),
+        },
+      },
+    };
+
+    const firstRes = await syncLabels({
+      github: githubFirst,
+      owner: 'vib3withsimran',
+      repo: 'AI-Context-Companion',
+      yamlText,
+    });
+
+    expect(firstRes.updated).toEqual(['Easy', 'Medium', 'Hard']);
+    expect(updateCalls).toEqual([
+      {
+        owner: 'vib3withsimran',
+        repo: 'AI-Context-Companion',
+        name: 'easy',
+        new_name: 'Easy',
+        color: '2da44e',
+        description: 'Small task with a clear starting point and a focused check',
+      },
+      {
+        owner: 'vib3withsimran',
+        repo: 'AI-Context-Companion',
+        name: 'medium',
+        new_name: 'Medium',
+        color: 'bf8700',
+        description: 'Involves understanding related code paths or several edge cases',
+      },
+      {
+        owner: 'vib3withsimran',
+        repo: 'AI-Context-Companion',
+        name: 'hard',
+        new_name: 'Hard',
+        color: 'cf222e',
+        description: 'Requires deeper investigation or careful work across components',
+      },
+    ]);
+    expect(firstRes.unchanged).toEqual(
+      expect.arrayContaining(['wocs', 'level 1', 'level 2', 'level 3']),
+    );
+
+    const renamedExisting = lowercaseExisting.map((label) => {
+      if (label.name === 'easy') return { ...label, name: 'Easy' };
+      if (label.name === 'medium') return { ...label, name: 'Medium' };
+      if (label.name === 'hard') return { ...label, name: 'Hard' };
+      return label;
+    });
+
+    const secondUpdateLabel = vi.fn(async () => {});
+    const githubSecond = {
+      paginate: vi.fn(async (fn: any, p: any) => fn(p)),
+      rest: {
+        issues: {
+          listLabelsForRepo: vi.fn(async () => renamedExisting),
+          createLabel: vi.fn(async () => {}),
+          updateLabel: secondUpdateLabel,
+        },
+      },
+    };
+
+    const secondRes = await syncLabels({
+      github: githubSecond,
+      owner: 'vib3withsimran',
+      repo: 'AI-Context-Companion',
+      yamlText,
+    });
+
+    expect(secondRes.updated).toEqual([]);
+    expect(secondUpdateLabel).not.toHaveBeenCalled();
+    expect(secondRes.unchanged).toEqual(
+      expect.arrayContaining(['Easy', 'Medium', 'Hard', 'wocs', 'level 1', 'level 2', 'level 3']),
+    );
+  });
+
   it('continues label sync when the PR check creates a missing label first', async () => {
     const yamlText = '- name: SWoC27\n  color: 0e7490\n- name: next\n  color: 0052cc';
     const issues = {
