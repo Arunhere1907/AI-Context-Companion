@@ -6,9 +6,23 @@ const scriptPath = realpathSync(new URL(import.meta.url));
 const require = createRequire(scriptPath);
 const renderCommand = /^remotion render (?:\.\/)?src\/index\.ts (\w[\w-]*) ([\w./][\w./-]*)$/;
 
+const JSX_NAMED_ENTITIES = {
+  lowbar: '_',
+  UnderBar: '_',
+  hyphen: '-',
+  dash: '-',
+  fflig: 'ff',
+  filig: 'fi',
+  fllig: 'fl',
+  ffilig: 'ffi',
+  ffllig: 'ffl',
+  fjlig: 'fj',
+};
+
 function decodeJsxId(text) {
-  // Only numeric JSX references can encode characters allowed by renderCommand's ID pattern.
-  return text.replace(/&#(?:(\d+)|x([\da-fA-F]+));/g, (reference, decimal, hex) => {
+  // Decode numeric (decimal, &#x..;, &#X..;) and named JSX references that can produce ID characters.
+  return text.replace(/&#(?:(\d+)|[xX]([\da-fA-F]+));|&([a-zA-Z][\w]*);/g, (reference, decimal, hex, named) => {
+    if (named) return Object.prototype.hasOwnProperty.call(JSX_NAMED_ENTITIES, named) ? JSX_NAMED_ENTITIES[named] : reference;
     const codePoint = hex ? Number.parseInt(hex, 16) : Number(decimal);
     return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : reference;
   });
