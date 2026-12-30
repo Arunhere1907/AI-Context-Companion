@@ -25,6 +25,7 @@ function createPrMock({
     paginate: vi.fn(async (fn: any, params: any) => fn(params)),
     rest: {
       issues: {
+        addLabels: vi.fn(),
         get: vi.fn(async ({ issue_number }: any) => {
           const item = issues.get(issue_number);
           if (!item) throw new Error('Not found');
@@ -165,6 +166,7 @@ describe('Phase 4 PR Policy & Label Sync', () => {
     expect(updated).toEqual(['bug']);
     expect(created).toContain('needs-triage');
     expect(created).toContain('wocs');
+    expect(created).toContain('SWoC27');
     expect(created).toContain('level 1');
     expect(created).toContain('level 2');
     expect(created).toContain('level 3');
@@ -236,7 +238,6 @@ Closes #15
     expect(detectWocsProgram(checkedBody)).toBe(true);
     expect(detectWocsProgram('## Contribution Program\n- [ ] Winter of Social Code (WoCS)\n- [ ] Other: WoCS')).toBe(true);
 
-    const addLabels = vi.fn(async () => {});
     const mock = createPrMock({
       issues: new Map([
         [
@@ -249,7 +250,6 @@ Closes #15
         ],
       ]),
     });
-    (mock.github.rest.issues as any).addLabels = addLabels;
 
     await validatePullRequestPolicy({
       github: mock.github,
@@ -261,11 +261,76 @@ Closes #15
       authorAssociation: 'CONTRIBUTOR',
     });
 
-    expect(addLabels).toHaveBeenCalledWith(
+    expect(mock.github.rest.issues.addLabels).toHaveBeenCalledWith(
       expect.objectContaining({
         issue_number: 303,
         labels: [WOCS_LABEL],
       }),
     );
+  });
+
+  describe('Social Winter of Code (SWoC Season 7)', () => {
+    const template = fs.readFileSync('.github/PULL_REQUEST_TEMPLATE.md', 'utf8');
+    const program = 'Social Winter of Code (SWoC Season 7)';
+    const checked = template.replace(`- [ ] ${program}`, `- [x] ${program}`);
+
+    function setup() {
+      const { github } = createPrMock({
+        issues: new Map([
+          [15, { state: 'open', labels: ['ready-for-contribution'], assignees: [{ login: 'alice' }] }],
+        ]),
+      });
+      const run = (prBody: string) =>
+        validatePullRequestPolicy({
+          github,
+          owner: 'vib3withsimran',
+          repo: 'AI-Context-Companion',
+          prNumber: 304,
+          prBody,
+          authorLogin: 'alice',
+          authorAssociation: 'CONTRIBUTOR',
+        });
+      return { run, addLabels: github.rest.issues.addLabels };
+    }
+
+    it('adds only SWoC27 to the PR when the author checks the box in an edit', async () => {
+      const { run, addLabels } = setup();
+      await run(template);
+      expect(addLabels).not.toHaveBeenCalled();
+
+      const edited = checked.replace('Closes #', 'Closes #15');
+      const expectedRequest = {
+        owner: 'vib3withsimran',
+        repo: 'AI-Context-Companion',
+        issue_number: 304,
+        labels: ['SWoC27'],
+      };
+      await run(edited);
+      expect(addLabels).toHaveBeenCalledExactlyOnceWith(expectedRequest);
+
+      await run(edited);
+      expect(addLabels.mock.calls).toEqual([[expectedRequest], [expectedRequest]]);
+    });
+
+    it('recognizes an uppercase X and adds both selected programs in one request', async () => {
+      const { run, addLabels } = setup();
+      const both = checked
+        .replace(`[x] ${program}`, `[X] ${program}`)
+        .replace('[ ] Winter of Social Code', '[x] Winter of Social Code');
+      await run(both);
+      expect(addLabels).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ issue_number: 304, labels: [WOCS_LABEL, 'SWoC27'] }),
+      );
+    });
+
+    it.each([
+      ['plain text', `## Contribution Program\n${program}`],
+      ['a comment', `## Contribution Program\n<!--\n- [x] ${program}\n-->`],
+      ['another section', `${template}\n- [x] ${program}`],
+    ])('ignores a program mention in %s', async (_, body) => {
+      const { run, addLabels } = setup();
+      await run(body);
+      expect(addLabels).not.toHaveBeenCalled();
+    });
   });
 });
