@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   detectWocsProgram,
   extractLinkedIssueNumbers,
@@ -26,6 +26,8 @@ function createPrMock({
     rest: {
       issues: {
         addLabels: vi.fn(),
+        getLabel: vi.fn(async ({ name }: { name: string }) => ({ data: { name } })),
+        createLabel: vi.fn(),
         get: vi.fn(async ({ issue_number }: any) => {
           const item = issues.get(issue_number);
           if (!item) throw new Error('Not found');
@@ -173,6 +175,26 @@ describe('Phase 4 PR Policy & Label Sync', () => {
     expect(res.preservedCount).toBe(1);
   });
 
+  it('continues label sync when the PR check creates a missing label first', async () => {
+    const yamlText = '- name: SWoC27\n  color: 0e7490\n- name: next\n  color: 0052cc';
+    const issues = {
+      listLabelsForRepo: vi.fn(),
+      createLabel: vi.fn().mockRejectedValueOnce({ status: 422 }),
+      getLabel: vi.fn().mockResolvedValue({ data: { name: 'SWoC27', color: '0e7490' } }),
+    };
+    const github = {
+      paginate: vi.fn().mockResolvedValue([{ name: 'unrelated' }]),
+      rest: { issues },
+    };
+    const result = await syncLabels({ github, owner: 'owner', repo: 'repo', yamlText });
+    expect(result).toEqual({
+      created: ['next'],
+      updated: [],
+      unchanged: ['SWoC27'],
+      preservedCount: 1,
+    });
+  });
+
   it('plans label changes in dry-run mode without making write calls', async () => {
     const yamlText = `
 - name: New
@@ -274,6 +296,10 @@ Closes #15
     const program = 'Social Winter of Code (SWoC Season 7)';
     const checked = template.replace(`- [ ] ${program}`, `- [x] ${program}`);
 
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
     function setup() {
       const { github } = createPrMock({
         issues: new Map([
@@ -290,13 +316,14 @@ Closes #15
           authorLogin: 'alice',
           authorAssociation: 'CONTRIBUTOR',
         });
-      return { run, addLabels: github.rest.issues.addLabels };
+      return { run, ...github.rest.issues };
     }
 
     it('adds only SWoC27 to the PR when the author checks the box in an edit', async () => {
-      const { run, addLabels } = setup();
+      const { run, addLabels, getLabel, createLabel } = setup();
       await run(template);
       expect(addLabels).not.toHaveBeenCalled();
+      expect(getLabel).not.toHaveBeenCalled();
 
       const edited = checked.replace('Closes #', 'Closes #15');
       const expectedRequest = {
@@ -310,6 +337,69 @@ Closes #15
 
       await run(edited);
       expect(addLabels.mock.calls).toEqual([[expectedRequest], [expectedRequest]]);
+      expect(createLabel).not.toHaveBeenCalled();
+    });
+
+    it('matches the actual PR template with CRLF line endings', async () => {
+      const { run, addLabels } = setup();
+      await run(checked.replace(/\r?\n/g, '\r\n'));
+      expect(addLabels).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ issue_number: 304, labels: ['SWoC27'] }),
+      );
+    });
+
+    it('creates SWoC27 from the repository configuration before applying it', async () => {
+      const { run, getLabel, createLabel, addLabels } = setup();
+      getLabel.mockRejectedValueOnce({ status: 404 });
+      const labels = parseAndValidateLabelsYaml(fs.readFileSync('.github/labels.yml', 'utf8'));
+      const swoc = labels.find((label) => label.name === 'SWoC27');
+      await run(checked);
+      expect(createLabel).toHaveBeenCalledExactlyOnceWith({
+        owner: 'vib3withsimran',
+        repo: 'AI-Context-Companion',
+        ...swoc,
+      });
+      expect(createLabel).toHaveBeenCalledBefore(addLabels);
+      expect(addLabels).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ issue_number: 304, labels: ['SWoC27'] }),
+      );
+    });
+
+    it('confirms a concurrent label creation before labeling and validating the PR', async () => {
+      const { run, getLabel, createLabel, addLabels } = setup();
+      getLabel.mockRejectedValueOnce({ status: 404 });
+      createLabel.mockRejectedValueOnce({ status: 422 });
+      const result = await run(checked.replace('Closes #', 'Closes #15'));
+      expect(getLabel).toHaveBeenCalledTimes(2);
+      expect(getLabel).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'SWoC27' }));
+      expect(addLabels).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ labels: ['SWoC27'] }),
+      );
+      expect(result.status).toBe('pass');
+    });
+
+    it('still applies WoCS and posts the advisory if SWoC27 cannot be created', async () => {
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { run, getLabel, createLabel, addLabels, createComment } = setup();
+      getLabel.mockRejectedValueOnce({ status: 404 });
+      createLabel.mockRejectedValueOnce({ status: 403 });
+      const result = await run(checked.replace('[ ] Winter of Social Code', '[x] Winter of Social Code'));
+      expect(addLabels).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ issue_number: 304, labels: [WOCS_LABEL] }),
+      );
+      expect(result.status).toBe('advisory_fail');
+      expect(createComment).toHaveBeenCalledOnce();
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('403'));
+    });
+
+    it('checks linked issues even when applying labels fails', async () => {
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { run, addLabels, get } = setup();
+      addLabels.mockRejectedValueOnce({ status: 503 });
+      const result = await run(checked.replace('Closes #', 'Closes #15'));
+      expect(get).toHaveBeenCalledWith(expect.objectContaining({ issue_number: 15 }));
+      expect(result.status).toBe('pass');
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('503'));
     });
 
     it('recognizes an uppercase X and adds both selected programs in one request', async () => {

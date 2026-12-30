@@ -1,9 +1,11 @@
+import { ensureConfiguredLabel } from './labels-sync.mjs';
+
 const ADVISORY_MARKER = '<!-- pr-policy-advisory -->';
 export const WOCS_LABEL = 'wocs';
 const SWOC_LABEL = 'SWoC27';
 
 function getProgramLabels(prBody) {
-  const body = (prBody || '').replace(/<!--[\s\S]*?-->/g, '');
+  const body = (prBody || '').replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   const section = body.match(/##\s*Contribution Program\s*\n([\s\S]*?)(?=\n##\s|$)/i)?.[1] ?? '';
   const labels = [];
   if (hasWocsSelection(body, section)) labels.push(WOCS_LABEL);
@@ -111,6 +113,28 @@ async function upsertAdvisoryComment(github, owner, repo, prNumber, body) {
   }
 }
 
+async function applyProgramLabels(github, owner, repo, prNumber, labels) {
+  // A PR event can arrive before the post-merge label sync finishes.
+  if (labels.includes(SWOC_LABEL)) {
+    try {
+      await ensureConfiguredLabel({ github, owner, repo, name: SWOC_LABEL });
+    } catch (error) {
+      const reason = error?.status ?? error?.code ?? 'unknown error';
+      console.warn(`::warning::Could not prepare ${SWOC_LABEL} for PR #${prNumber} (${reason}).`);
+      labels = labels.filter((name) => name !== SWOC_LABEL);
+    }
+  }
+  if (!labels.length) return;
+
+  try {
+    await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels });
+  } catch (error) {
+    // Program labels must never interrupt linked-issue checks or advisory comments.
+    const reason = error?.status ?? error?.code ?? 'unknown error';
+    console.warn(`::warning::Could not add ${labels.join(', ')} to PR #${prNumber} (${reason}).`);
+  }
+}
+
 export async function validatePullRequestPolicy({
   github,
   owner,
@@ -120,14 +144,8 @@ export async function validatePullRequestPolicy({
   authorLogin,
   authorAssociation,
 }) {
-  const programLabels = isDependabot(authorLogin) ? [] : getProgramLabels(prBody);
-  if (programLabels.length) {
-    await github.rest.issues.addLabels({
-      owner,
-      repo,
-      issue_number: prNumber,
-      labels: programLabels,
-    });
+  if (!isDependabot(authorLogin)) {
+    await applyProgramLabels(github, owner, repo, prNumber, getProgramLabels(prBody));
   }
 
   if (isMaintainerOrDependabot(authorLogin, authorAssociation, owner)) {
