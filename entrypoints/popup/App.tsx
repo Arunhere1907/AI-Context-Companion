@@ -4,6 +4,7 @@ import { useItem } from './ui';
 import { DEFAULT_SETTINGS, settingsItem, streamPromptDismissedItem, updateBannerItem, type UpdateBannerState } from '@/lib/storage';
 import { enableStreamReader, hasStreamPermission } from '@/lib/stream-permission';
 import { getActiveSupportUrl, SUPPORT_CONFIG } from '@/lib/support';
+import { SITE_URLS } from '@/lib/site';
 import { browser } from '#imports';
 
 const Usage = lazy(() => import('./tabs/Usage'));
@@ -46,7 +47,7 @@ export default function App() {
               type="button"
               onClick={async () => {
                 await setUpdateBanner({ ...updateBanner, dismissed: true });
-                browser.tabs.create({ url: 'https://ai-context-companion.vercel.app/changelog' });
+                browser.tabs.create({ url: SITE_URLS.changelog });
               }}
               className="flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-semibold px-2 py-0.5 text-[10px] hover:bg-emerald-500/30 transition cursor-pointer"
               title={`Updated to v${updateBanner.version} — View changelog`}
