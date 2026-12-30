@@ -9,35 +9,43 @@ const MOOD_LABELS: Record<number, string> = {
 };
 
 export async function POST(req: Request) {
+  let body: { rating?: unknown; comment?: unknown; name?: unknown };
   try {
-    const body = await req.json();
-    const rating = Number(body?.rating);
-    const comment = typeof body?.comment === 'string' ? body.comment.trim().slice(0, 2000) : '';
-    const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : '';
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+  }
 
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-      return NextResponse.json({ error: 'Please select a valid rating (1-5).' }, { status: 400 });
-    }
+  const rating = Number(body?.rating);
+  const comment = typeof body?.comment === 'string' ? body.comment.trim().slice(0, 2000) : '';
+  const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : '';
 
-    const accessKey =
-      process.env.WEB3FORMS_ACCESS_KEY || process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY;
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return NextResponse.json({ error: 'Please select a valid rating (1-5).' }, { status: 400 });
+  }
 
-    if (!accessKey) {
-      return NextResponse.json(
-        { error: 'Feedback delivery is not configured right now. Please try again later.' },
-        { status: 503 },
-      );
-    }
+  const accessKey =
+    process.env.WEB3FORMS_ACCESS_KEY || process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY;
 
-    const moodLabel = MOOD_LABELS[rating] ?? 'Feedback';
-    const messageLines = [
-      `Rating: ${moodLabel} (${rating}/5)`,
-      name ? `From: ${name}` : 'From: Anonymous website visitor',
-      '',
-      comment ? `Comment:\n${comment}` : 'No additional comment provided.',
-    ];
+  if (!accessKey) {
+    return NextResponse.json(
+      { error: 'Feedback delivery is not configured right now. Please try again later.' },
+      { status: 503 },
+    );
+  }
 
-    const res = await fetch('https://api.web3forms.com/submit', {
+  const moodLabel = MOOD_LABELS[rating] ?? 'Feedback';
+  const messageLines = [
+    `Rating: ${moodLabel} (${rating}/5)`,
+    name ? `From: ${name}` : 'From: Anonymous website visitor',
+    '',
+    comment ? `Comment:\n${comment}` : 'No additional comment provided.',
+  ];
+
+  let res: Response;
+  let data: { success?: boolean; message?: string };
+  try {
+    res = await fetch('https://api.web3forms.com/submit', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -51,16 +59,20 @@ export async function POST(req: Request) {
       }),
     });
 
-    const data = await res.json();
-    if (!res.ok || !data?.success) {
-      return NextResponse.json(
-        { error: data?.message || 'Unable to send feedback right now.' },
-        { status: 502 },
-      );
-    }
-
-    return NextResponse.json({ ok: true });
+    data = await res.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Unable to send feedback right now.' },
+      { status: 502 },
+    );
   }
+
+  if (!res.ok || !data?.success) {
+    return NextResponse.json(
+      { error: data?.message || 'Unable to send feedback right now.' },
+      { status: 502 },
+    );
+  }
+
+  return NextResponse.json({ ok: true });
 }
