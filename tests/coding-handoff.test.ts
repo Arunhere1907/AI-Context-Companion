@@ -860,4 +860,54 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(isExperimentalCodingSource('grok')).toBe(true);
     expect(isExperimentalCodingSource('copilot')).toBe(true);
   });
+
+  it('preserves leading spaces and tabs in single and multi-file code blocks while ignoring empty and short blocks', () => {
+    const doc = parseHtml(`
+      <div data-message-author-role="assistant">
+        <pre><code class="language-py"></code></pre>
+        <pre><code class="language-py"></code></pre>
+        <pre><code class="language-py"></code></pre>
+        <pre><code class="language-py"></code></pre>
+        <pre><code class="language-py"></code></pre>
+      </div>
+    `);
+    const codes = doc.querySelectorAll('code');
+    codes[0].textContent = '    first_call()\n    second_call()';
+    codes[1].textContent = '\tfirst_tab()\n\tsecond_tab()';
+    codes[2].textContent =
+      '# file: a.py\n    alpha()\n    beta()\n# file: b.py\n\tgamma()\n\tdelta()';
+    codes[3].textContent = '   \n\t   ';
+    codes[4].textContent = '    x = 1    ';
+
+    const { artifacts } = extractCodeArtifacts('chatgpt', doc, 1_000);
+    expect(artifacts).toHaveLength(4);
+    expect(artifacts[0].content).toBe('    first_call()\n    second_call()');
+    expect(artifacts[1].content).toBe('\tfirst_tab()\n\tsecond_tab()');
+    expect(artifacts[2].path).toBe('a.py');
+    expect(artifacts[2].content).toBe('    alpha()\n    beta()');
+    expect(artifacts[3].path).toBe('b.py');
+    expect(artifacts[3].content).toBe('\tgamma()\n\tdelta()');
+  });
+
+  it('preserves file path detection after leading blank lines and indented first multi-file markers', () => {
+    const doc = parseHtml(`
+      <div data-message-author-role="assistant">
+        <pre><code class="language-ts"></code></pre>
+        <pre><code class="language-py"></code></pre>
+      </div>
+    `);
+    const codes = doc.querySelectorAll('code');
+    codes[0].textContent = '\n/* file: src/main.ts */\n    export const value = 1;';
+    codes[1].textContent =
+      '  # file: a.py\n    alpha()\n    beta()\n# file: b.py\n\tgamma()\n\tdelta()';
+
+    const { artifacts } = extractCodeArtifacts('chatgpt', doc, 1_000);
+    expect(artifacts).toHaveLength(3);
+    expect(artifacts[0].path).toBe('src/main.ts');
+    expect(artifacts[0].content).toBe('\n/* file: src/main.ts */\n    export const value = 1;');
+    expect(artifacts[1].path).toBe('a.py');
+    expect(artifacts[1].content).toBe('    alpha()\n    beta()');
+    expect(artifacts[2].path).toBe('b.py');
+    expect(artifacts[2].content).toBe('\tgamma()\n\tdelta()');
+  });
 });
