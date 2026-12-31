@@ -73,6 +73,30 @@ describe('renderCapsule optional sections (#69)', () => {
     expect(emptyTranscript.text).not.toContain('## Full conversation transcript');
   });
 
+  it('closes unterminated backtick and tilde fences before later sections', () => {
+    const { text } = renderCapsule({
+      ...FULL_SECTIONS,
+      code: ['```ts\nconst first = 1;', '~~~js\nconst second = 2;'],
+    });
+
+    expect(text).toContain('## Relevant code\n```ts\nconst first = 1;\n```\n\n~~~js\nconst second = 2;\n~~~');
+    expect(text).toContain('\n\n## Next steps\n- UNIQUE_NEXT_TEXT: Add regression test for concurrent tabs.');
+  });
+
+  it('keeps an unterminated extracted fence as code and closes it in the capsule', () => {
+    const sections = extractHandoffSections({
+      provider: 'chatgpt',
+      title: 'Truncated code',
+      url: '',
+      model: null,
+      messages: [{ role: 'assistant', text: '~~~ts\nconst value = 1;' }],
+      structured: true,
+    });
+
+    expect(sections.code).toEqual(['~~~ts\nconst value = 1;']);
+    expect(renderCapsule(sections).text).toContain('## Relevant code\n~~~ts\nconst value = 1;\n~~~\n\n## Next steps');
+  });
+
   it('uses fallback wording for empty enabled sections', () => {
     const emptySections: HandoffSections = {
       title: 'Empty Sections',
@@ -177,6 +201,27 @@ describe('nested fenced code in Chat Handoff (#192)', () => {
     expect(sections.code[1].startsWith('`````ts\n')).toBe(true);
     expect(sections.code[1]).toContain('````\ninner\n````');
     expect(sections.code[2]).toBe('~~~js\nconst third = 3;\n~~~');
+  });
+
+  it('restores marker-like and dollar text literally across adjacent blocks', () => {
+    const firstCode = "const marker = '__AICC_CODE_BLOCK_1__';\nconst tokens = \"$& $' $$ $` $1\";";
+    const secondCode = 'const later = true;';
+    document.body.innerHTML = `<div data-message-author-role="assistant"><pre><code>${firstCode}</code></pre><pre><code>${secondCode}</code></pre></div>`;
+
+    const { messages } = scrapeMessages('chatgpt');
+    const sections = extractHandoffSections({
+      provider: 'chatgpt',
+      title: 'Marker restoration',
+      url: '',
+      model: null,
+      messages,
+      structured: true,
+    });
+
+    expect(sections.code).toHaveLength(2);
+    expect(sections.code[0]).toContain(firstCode);
+    expect(sections.code[1]).toContain(secondCode);
+    expect(renderCapsule(sections).text).toContain(firstCode);
   });
 
   it('retains the existing three-block limit', () => {

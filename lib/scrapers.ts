@@ -8,6 +8,7 @@ const all = (s: string) => Array.from(document.querySelectorAll<HTMLElement>(s))
 function toText(el: HTMLElement): string {
   const clone = el.cloneNode(true) as HTMLElement;
   const codeBlocks: { marker: string; markdown: string }[] = [];
+  const markers = new Set<string>();
   clone.querySelectorAll('pre').forEach((pre) => {
     const codeEl = pre.querySelector('code');
     const code = codeEl?.textContent ?? pre.textContent ?? '';
@@ -19,7 +20,8 @@ function toText(el: HTMLElement): string {
     const fence = '`'.repeat(fenceLength);
     const codeEnding = code.endsWith('\n') ? '' : '\n';
     let marker = `__AICC_CODE_BLOCK_${codeBlocks.length}__`;
-    while (clone.textContent?.includes(marker)) marker += '_';
+    while (clone.textContent?.includes(marker) || markers.has(marker)) marker += '_';
+    markers.add(marker);
     codeBlocks.push({ marker, markdown: `${fence}${lang}\n${code}${codeEnding}${fence}` });
     pre.replaceWith(document.createTextNode(marker));
   });
@@ -29,8 +31,10 @@ function toText(el: HTMLElement): string {
   document.body.appendChild(holder);
   let text = (clone.innerText || clone.textContent || '').trim();
   holder.remove();
-  for (const { marker, markdown } of codeBlocks) {
-    text = text.replace(marker, `\n\n${markdown}\n\n`);
+  if (codeBlocks.length) {
+    const replacements = new Map(codeBlocks.map(({ marker, markdown }) => [marker, `\n\n${markdown}\n\n`] as const));
+    const pattern = new RegExp([...replacements.keys()].sort((a, b) => b.length - a.length).join('|'), 'g');
+    text = text.replace(pattern, (marker) => replacements.get(marker) ?? marker);
   }
   return text.trim();
 }

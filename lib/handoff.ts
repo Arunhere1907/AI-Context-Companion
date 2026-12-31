@@ -20,7 +20,11 @@ export function retainHandoffs(history: Handoff[], now: number = Date.now()): Ha
 const SENT = /(?<=[.!?])\s+|\n+/;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
 
-function parseFencedBlocks(text: string): { blocks: string[]; prose: string } {
+function parseFencedBlocks(text: string): {
+  blocks: string[];
+  prose: string;
+  unclosedFence: { character: '`' | '~'; length: number } | null;
+} {
   const ranges: { start: number; end: number }[] = [];
   let opening: { start: number; character: '`' | '~'; length: number } | null = null;
   let position = 0;
@@ -48,6 +52,7 @@ function parseFencedBlocks(text: string): { blocks: string[]; prose: string } {
     opening = { start, character, length: candidate[1].length };
   }
 
+  const unclosedFence = opening ? { character: opening.character, length: opening.length } : null;
   if (opening) ranges.push({ start: opening.start, end: text.length });
 
   let prose = '';
@@ -61,6 +66,7 @@ function parseFencedBlocks(text: string): { blocks: string[]; prose: string } {
   return {
     blocks: ranges.map(({ start, end }) => text.slice(start, end)),
     prose,
+    unclosedFence,
   };
 }
 
@@ -81,6 +87,13 @@ function codeBlocks(msgs: Message[]): string[] {
     out.push(...parseFencedBlocks(m.text).blocks);
   }
   return out;
+}
+
+function closeUnterminatedFence(block: string): string {
+  const { unclosedFence } = parseFencedBlocks(block);
+  if (!unclosedFence) return block;
+  const newline = /(?:\r\n|\n|\r)$/.test(block) ? '' : '\n';
+  return `${block}${newline}${unclosedFence.character.repeat(unclosedFence.length)}`;
 }
 
 function pick(msgs: Message[], re: RegExp, max: number): string[] {
@@ -209,7 +222,8 @@ export function renderCapsule(
     parts.push(`## Decisions made & constraints\n${list(sec.decisions, 'No explicit decisions detected.')}`);
   }
   if (opts.includeCode) {
-    parts.push(`## Relevant code\n${sec.code.length ? sec.code.join('\n\n') : '_No code captured._'}`);
+    const code = sec.code.map(closeUnterminatedFence);
+    parts.push(`## Relevant code\n${code.length ? code.join('\n\n') : '_No code captured._'}`);
   }
   if (opts.includeNext) {
     parts.push(`## Next steps\n${list(sec.next, 'Continue from the latest request below.')}`);
