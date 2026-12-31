@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { renderCapsule, type HandoffSections } from '@/lib/handoff';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { buildHandoff, extractHandoffSections, renderCapsule, type HandoffSections } from '@/lib/handoff';
 import { DEFAULT_CAPSULE_OPTIONS } from '@/lib/types';
+import { scrapeMessages } from '@/lib/scrapers';
+import { DEFAULT_SETTINGS } from '@/lib/storage';
 
 const FULL_SECTIONS: HandoffSections = {
   title: 'Capsule Section Test',
@@ -89,5 +91,121 @@ describe('renderCapsule optional sections (#69)', () => {
     expect(text).toContain('No explicit decisions detected.');
     expect(text).toContain('_No code captured._');
     expect(text).toContain('Continue from the latest request below.');
+  });
+});
+
+describe('nested fenced code in Chat Handoff (#192)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  function captureAssistant(html: string) {
+    document.body.innerHTML = html;
+    const { messages, structured } = scrapeMessages('chatgpt');
+    return extractHandoffSections({
+      provider: 'chatgpt',
+      title: 'Fence parsing',
+      url: '',
+      model: null,
+      messages,
+      structured,
+    });
+  }
+
+  it('generates a correct capsule from the reported DOM fixture', async () => {
+    document.body.innerHTML =
+      '<div data-message-author-role="assistant"><pre><code class="language-markdown">Example usage:\n```ts\nconst result = calculateTotal();\n// Next step: run the example locally.\n```\nEnd of example.</code></pre></div>';
+
+    const { messages, structured } = scrapeMessages('chatgpt');
+    expect(messages).toHaveLength(1);
+    expect(messages[0].text).toBe(
+      '````markdown\nExample usage:\n```ts\nconst result = calculateTotal();\n// Next step: run the example locally.\n```\nEnd of example.\n````',
+    );
+
+    const result = await buildHandoff(
+      {
+        provider: 'chatgpt',
+        title: 'Issue 192 fixture',
+        url: '',
+        model: null,
+        messages,
+        structured,
+      },
+      DEFAULT_SETTINGS,
+    );
+    const sections = result.sections;
+    expect(result.mode).toBe('local');
+    expect(sections.code).toEqual([messages[0].text]);
+    expect(sections.tried).toEqual([]);
+    expect(sections.decisions).toEqual([]);
+    expect(sections.next).toEqual([]);
+    expect(result.text).toContain('## Relevant code\n' + messages[0].text);
+    expect(result.text).toContain('## What has been tried & outcomes\n- Nothing captured.');
+    expect(result.text).toContain('## Next steps\n- Continue from the latest request below.');
+  });
+
+  it('keeps a Markdown example with an embedded fence intact and out of prose sections', () => {
+    const sections = captureAssistant(
+      '<div data-message-author-role="assistant"><p>Before the example, review the inputs.</p><pre><code class="language-markdown">Example usage:\n```ts\nconst result = calculateTotal();\n// Next step: run the example locally.\n```\nEnd of example.</code></pre><p>After the example, next run the test suite.</p></div>',
+    );
+
+    expect(sections.code).toEqual([
+      '````markdown\nExample usage:\n```ts\nconst result = calculateTotal();\n// Next step: run the example locally.\n```\nEnd of example.\n````\n',
+    ]);
+    expect(sections.tried).toContain('Before the example, review the inputs.');
+    expect(sections.next).toContain('After the example, next run the test suite.');
+    const proseSections = [...sections.tried, ...sections.decisions, ...sections.next].join('\n');
+    expect(proseSections).not.toMatch(
+      /calculateTotal|Next step: run the example locally|```|Example usage|End of example/,
+    );
+
+    const capsule = renderCapsule(sections).text;
+    expect(capsule).toContain('Before the example, review the inputs.');
+    expect(capsule).toContain('After the example, next run the test suite.');
+    expect(capsule).toContain('const result = calculateTotal();');
+  });
+
+  it('captures normal and adjacent fenced blocks, including tilde fences', () => {
+    const sections = captureAssistant(
+      '<div data-message-author-role="assistant"><pre><code class="language-ts">\n  const first = 1;  \n\n</code></pre><pre><code class="language-ts">const second = 2;\n````\ninner\n````</code></pre><p>~~~js</p><p>const third = 3;</p><p>~~~</p></div>',
+    );
+
+    expect(sections.code).toHaveLength(3);
+    expect(sections.code[0]).toContain('const first = 1;');
+    expect(sections.code[0]).toContain('\n\n  const first = 1;  \n\n```');
+    expect(sections.code[1]).toContain('const second = 2;');
+    expect(sections.code[1].startsWith('`````ts\n')).toBe(true);
+    expect(sections.code[1]).toContain('````\ninner\n````');
+    expect(sections.code[2]).toBe('~~~js\nconst third = 3;\n~~~');
+  });
+
+  it('retains the existing three-block limit', () => {
+    const sections = captureAssistant(
+      '<div data-message-author-role="assistant"><pre><code>block one</code></pre><pre><code>block two</code></pre><pre><code>block three</code></pre><pre><code>block four</code></pre></div>',
+    );
+
+    expect(sections.code).toHaveLength(3);
+    expect(sections.code.join('\n')).not.toContain('block one');
+    expect(sections.code.join('\n')).toContain('block four');
+  });
+
+  it('preserves short normal replies and ignores empty assistant messages', () => {
+    const sections = captureAssistant(
+      '<div data-message-author-role="assistant"></div><div data-message-author-role="assistant">Short reply.</div><div data-message-author-role="assistant">A normal response without fenced code.</div>',
+    );
+
+    expect(sections.tried).toEqual(['Short reply.', 'A normal response without fenced code.']);
+    expect(sections.code).toEqual([]);
+
+    const emptySections = extractHandoffSections({
+      provider: 'chatgpt',
+      title: 'Empty message',
+      url: '',
+      model: null,
+      messages: [{ role: 'assistant', text: '' }],
+      structured: true,
+    });
+    expect(emptySections.tried).toEqual([]);
+    expect(emptySections.code).toEqual([]);
   });
 });

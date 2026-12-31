@@ -7,19 +7,32 @@ const all = (s: string) => Array.from(document.querySelectorAll<HTMLElement>(s))
 
 function toText(el: HTMLElement): string {
   const clone = el.cloneNode(true) as HTMLElement;
+  const codeBlocks: { marker: string; markdown: string }[] = [];
   clone.querySelectorAll('pre').forEach((pre) => {
     const codeEl = pre.querySelector('code');
     const code = codeEl?.textContent ?? pre.textContent ?? '';
     const lang = codeEl?.className?.match(/language-([a-z0-9_-]+)/i)?.[1] ?? '';
-    pre.replaceWith(document.createTextNode(`\n\`\`\`${lang}\n${code.trim()}\n\`\`\`\n`));
+    let fenceLength = 3;
+    for (const match of code.matchAll(/`{3,}/g)) {
+      fenceLength = Math.max(fenceLength, match[0].length + 1);
+    }
+    const fence = '`'.repeat(fenceLength);
+    const codeEnding = code.endsWith('\n') ? '' : '\n';
+    let marker = `__AICC_CODE_BLOCK_${codeBlocks.length}__`;
+    while (clone.textContent?.includes(marker)) marker += '_';
+    codeBlocks.push({ marker, markdown: `${fence}${lang}\n${code}${codeEnding}${fence}` });
+    pre.replaceWith(document.createTextNode(marker));
   });
   const holder = document.createElement('div');
   holder.style.cssText = 'position:fixed;left:-99999px;top:0;opacity:0;pointer-events:none;width:800px';
   holder.appendChild(clone);
   document.body.appendChild(holder);
-  const text = (clone.innerText || clone.textContent || '').trim();
+  let text = (clone.innerText || clone.textContent || '').trim();
   holder.remove();
-  return text;
+  for (const { marker, markdown } of codeBlocks) {
+    text = text.replace(marker, `\n\n${markdown}\n\n`);
+  }
+  return text.trim();
 }
 
 type Role = Message['role'];

@@ -20,20 +20,65 @@ export function retainHandoffs(history: Handoff[], now: number = Date.now()): Ha
 const SENT = /(?<=[.!?])\s+|\n+/;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
 
-function sentences(text: string): string[] {
+function parseFencedBlocks(text: string): { blocks: string[]; prose: string } {
+  const ranges: { start: number; end: number }[] = [];
+  let opening: { start: number; character: '`' | '~'; length: number } | null = null;
+  let position = 0;
+
+  while (position < text.length) {
+    const start = position;
+    while (position < text.length && text[position] !== '\r' && text[position] !== '\n') position++;
+    const line = text.slice(start, position);
+    if (text[position] === '\r' && text[position + 1] === '\n') position += 2;
+    else if (position < text.length) position++;
+
+    if (opening) {
+      const closing = line.match(/^ {0,3}(`+|~+)[ \t]*$/);
+      if (closing && closing[1][0] === opening.character && closing[1].length >= opening.length) {
+        ranges.push({ start: opening.start, end: position });
+        opening = null;
+      }
+      continue;
+    }
+
+    const candidate = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!candidate) continue;
+    const character = candidate[1][0] as '`' | '~';
+    if (character === '`' && candidate[2].includes('`')) continue;
+    opening = { start, character, length: candidate[1].length };
+  }
+
+  if (opening) ranges.push({ start: opening.start, end: text.length });
+
+  let prose = '';
+  let cursor = 0;
+  for (const range of ranges) {
+    prose += `${text.slice(cursor, range.start)}\n`;
+    cursor = range.end;
+  }
+  prose += text.slice(cursor);
+
+  return {
+    blocks: ranges.map(({ start, end }) => text.slice(start, end)),
+    prose,
+  };
+}
+
+function sentencesFromProse(text: string): string[] {
   return text
-    .replace(/```[\s\S]*?```/g, ' ')
     .split(SENT)
     .map((s) => s.trim())
     .filter((s) => s.length > 15);
 }
 
+function sentences(text: string): string[] {
+  return sentencesFromProse(parseFencedBlocks(text).prose);
+}
+
 function codeBlocks(msgs: Message[]): string[] {
   const out: string[] = [];
   for (const m of msgs) {
-    for (const b of m.text.match(/```[\s\S]*?```/g) ?? []) {
-      out.push(b);
-    }
+    out.push(...parseFencedBlocks(m.text).blocks);
   }
   return out;
 }
@@ -105,7 +150,11 @@ export function extractHandoffSections(c: Conversation): HandoffSections {
 
   const tried = bots
     .slice(-6)
-    .map((m) => clip(sentences(m.text)[0] ?? m.text.split('\n')[0], 220))
+    .map((m) => {
+      const prose = parseFencedBlocks(m.text).prose;
+      const firstLine = prose.split('\n').find((line) => line.trim()) ?? '';
+      return clip(sentencesFromProse(prose)[0] ?? firstLine, 220);
+    })
     .filter(Boolean);
 
   const decisions = pick(
