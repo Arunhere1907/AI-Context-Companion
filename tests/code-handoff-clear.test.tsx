@@ -10,6 +10,18 @@ import { pendingItem, settingsItem } from '@/lib/storage';
 import * as tab from '@/lib/tab';
 import { makeTestSettings } from './fixtures/settings';
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+
+  return { promise, resolve, reject };
+}
+
 function project(key: string) {
   const data = zipSync({ [`src/${key}.ts`]: strToU8(`export const marker_${key} = 1;`) });
   return new File([new Uint8Array(data)], `project-${key}.zip`, { type: 'application/zip' });
@@ -187,7 +199,7 @@ describe('Code Handoff clearing', () => {
   it('blocks duplicate clears, capture, picker and drop while deleting, then starts a local project', async () => {
     const render = vi.spyOn(capsule, 'renderCodingCapsule');
     await click('Capture Code State');
-    const pending = Promise.withResolvers<{ ok: boolean }>();
+    const pending = deferred<{ ok: boolean }>();
     const send = vi.mocked(runtime.sendMessage);
     send.mockClear().mockReturnValueOnce(pending.promise);
     const file = project('blocked');
@@ -232,14 +244,14 @@ describe('Code Handoff clearing', () => {
   });
 
   it('keeps Clear unavailable during capture and recovers from a failed ZIP read', async () => {
-    const pending = Promise.withResolvers<typeof chat>();
+    const pending = deferred<typeof chat>();
     vi.mocked(tab.askTab).mockReturnValueOnce(pending.promise);
     await click('Capture Code State');
     await click('Clear');
     expect(container.textContent).not.toContain('Snapshot cleared');
     await act(async () => pending.resolve(chat));
     const file = project('a');
-    const read = Promise.withResolvers<ArrayBuffer>();
+    const read = deferred<ArrayBuffer>();
     vi.spyOn(file, 'arrayBuffer').mockReturnValueOnce(read.promise);
     await act(async () => pick(file));
     await click('Clear');
@@ -275,7 +287,7 @@ describe('Code Handoff clearing', () => {
     await act(async () => pick(project('a')));
     expect(container.textContent).toContain('Could not load handoff settings');
 
-    const pending = Promise.withResolvers<ReturnType<typeof makeTestSettings>>();
+    const pending = deferred<ReturnType<typeof makeTestSettings>>();
     settings.mockReturnValueOnce(pending.promise);
     await act(async () => pick(project('b')));
     expect(container.textContent).not.toMatch(/Copy Capsule|Open in ChatGPT/);
