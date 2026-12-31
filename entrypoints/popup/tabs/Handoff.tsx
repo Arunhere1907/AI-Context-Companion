@@ -90,7 +90,9 @@ export default function Handoff({ onOpenSettings }: { onOpenSettings?: () => voi
   };
 
   const toggleOption = (module: CapsuleModule) => {
-    if (text === generatedText) regenerate(module.key);
+    // Textarea input normalizes CRLF and CR to LF, even when restoring the original text.
+    const unchanged = text === generatedText || text === generatedText.replace(/\r\n?/g, '\n');
+    if (unchanged) regenerate(module.key);
     else setPendingModule(module);
   };
 
@@ -262,7 +264,9 @@ export default function Handoff({ onOpenSettings }: { onOpenSettings?: () => voi
             aria-label="Handoff capsule"
             className="field h-44 resize-none font-mono text-[12px] leading-relaxed"
             value={text}
+            readOnly={busy}
             onChange={(e) => {
+              if (busy) return;
               setPendingModule(null);
               setText(e.target.value);
             }}

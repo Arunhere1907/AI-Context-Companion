@@ -109,6 +109,24 @@ describe('Chat Handoff capsule edits', () => {
     expect(container.textContent).not.toContain(warning);
   });
 
+  it('recognizes restored provider text after the textarea normalizes line endings', async () => {
+    vi.spyOn(settingsItem, 'getValue').mockResolvedValue({ ...DEFAULT_SETTINGS, llmProvider: 'openai' });
+    vi.spyOn(llm, 'completeWithSettings').mockResolvedValue({
+      mode: 'ai',
+      providerUsed: 'OpenAI',
+      text: 'A\r\nB\rC',
+    });
+    await click('Capture this chat');
+    const displayed = 'A\nB\nC';
+    await edit(displayed + note);
+    await click('+ Transcript');
+    expect(container.textContent).toContain(warning);
+    await edit(displayed);
+    await click('+ Transcript');
+    expect(container.textContent).not.toContain(warning);
+    expect(editor().value).toContain(transcript);
+  });
+
   it('preserves all selections, metadata and text across repeated cancellations', async () => {
     const edited = await captureEdited();
     const initial = selections();
@@ -181,27 +199,48 @@ describe('Chat Handoff capsule edits', () => {
     await click('Capture this chat');
     expect(container.textContent).not.toContain(warning);
     expect(editor().value).toBe(edited);
+    await edit(edited + ' During capture');
+    expect(editor().value).toBe(edited);
+    expect(editor().readOnly).toBe(true);
+    expect(editor().disabled).toBe(false);
     expect(button('+ Transcript').disabled).toBe(true);
     expect(container.querySelector('p.truncate')?.closest('button')?.disabled).toBe(true);
     await act(async () => finishCapture({ ...conversation, title: 'New project' }));
+    expect(editor().readOnly).toBe(false);
     expect(editor().value).toContain('New project');
     expect(editor().value).not.toContain(transcript);
     await click('+ Transcript');
     expect(editor().value).toContain('New project');
     expect(editor().value).toContain(transcript);
     expect(container.textContent).not.toContain(warning);
+    const updated = editor().value + note;
+    await edit(updated);
+    await click('✓ Goal');
+    expect(container.textContent).toContain(warning);
+    expect(editor().value).toBe(updated);
   });
 
   it('preserves the previous baseline, edits and provider when capture fails after reading another chat', async () => {
     await click('Capture this chat');
+    await click('✓ Decisions');
+    const previousSelections = selections();
     const original = editor().value;
     await edit(original + note);
     await click('✓ Goal');
     vi.mocked(tab.askTab).mockResolvedValueOnce({ ...conversation, provider: 'claude' });
-    vi.spyOn(settingsItem, 'getValue').mockRejectedValueOnce(new Error('Settings unavailable'));
+    let failSettings!: (error: Error) => void;
+    const settings = new Promise<never>((_, reject) => {
+      failSettings = reject;
+    });
+    vi.spyOn(settingsItem, 'getValue').mockReturnValueOnce(settings);
     await click('Capture this chat');
+    expect(editor().readOnly).toBe(true);
+    expect(editor().value).toBe(original + note);
+    await act(async () => failSettings(new Error('Settings unavailable')));
+    expect(editor().readOnly).toBe(false);
     expect(container.textContent).toContain('Settings unavailable');
     expect(container.textContent).not.toContain(warning);
+    expect(selections()).toEqual(previousSelections);
     expect(button('→ Claude')).toBeDefined();
     expect(editor().value).toBe(original + note);
     await click('+ Transcript');
