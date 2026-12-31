@@ -648,6 +648,12 @@ async function doSyncStreamScript() {
   }
 }
 
+// A save reads and then writes in separate transactions. A clear must wait for
+// both, and a later capture must read the cleared state. Other chats can proceed.
+function withSnapshotLock<T>(chatId: string, operation: () => Promise<T>) {
+  return navigator.locks.request(`coding-snapshot:${chatId}`, operation);
+}
+
 export default defineBackground(() => {
   browser.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== browser.runtime.id) {
@@ -853,33 +859,33 @@ export default defineBackground(() => {
     }
     if (msg?.type === 'SAVE_CODING_SNAPSHOT' && msg?.snapshot && typeof msg.snapshot.chatId === 'string') {
       const incoming = msg.snapshot as CodingSnapshot;
-      getCodingSnapshot(incoming.chatId)
-        .then(async (existing) => {
-          const mergedArtifacts = existing
-            ? versionArtifacts(existing.artifacts, incoming.artifacts)
-            : incoming.artifacts;
-          const nextSnap: CodingSnapshot = {
-            ...incoming,
-            artifacts: mergedArtifacts,
-            updatedAt: Date.now(),
-          };
-          await saveCodingSnapshot(nextSnap);
-          return { ok: true, snapshot: nextSnap };
-        })
+      withSnapshotLock(incoming.chatId, async () => {
+        const existing = await getCodingSnapshot(incoming.chatId);
+        const mergedArtifacts = existing
+          ? versionArtifacts(existing.artifacts, incoming.artifacts)
+          : incoming.artifacts;
+        const nextSnap: CodingSnapshot = {
+          ...incoming,
+          artifacts: mergedArtifacts,
+          updatedAt: Date.now(),
+        };
+        await saveCodingSnapshot(nextSnap);
+        return { ok: true, snapshot: nextSnap };
+      })
         .then((res) => sendResponse(res))
         .catch(() => sendResponse({ ok: false }));
       return true;
     }
 
     if (msg?.type === 'GET_CODING_SNAPSHOT' && typeof msg?.chatId === 'string') {
-      getCodingSnapshot(msg.chatId)
+      withSnapshotLock(msg.chatId, () => getCodingSnapshot(msg.chatId))
         .then((snapshot) => sendResponse({ ok: true, snapshot }))
         .catch(() => sendResponse({ ok: false, snapshot: null }));
       return true;
     }
 
     if (msg?.type === 'CLEAR_CODING_SNAPSHOT' && typeof msg?.chatId === 'string') {
-      clearCodingSnapshot(msg.chatId)
+      withSnapshotLock(msg.chatId, () => clearCodingSnapshot(msg.chatId))
         .then(() => sendResponse({ ok: true }))
         .catch(() => sendResponse({ ok: false }));
       return true;
