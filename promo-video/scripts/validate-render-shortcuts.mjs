@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 
 const scriptPath = realpathSync(new URL(import.meta.url));
 const require = createRequire(scriptPath);
@@ -197,6 +197,7 @@ export function validateRenderShortcuts({ scripts, root, readme }) {
   const shortcuts = Object.entries(scripts ?? {}).filter(([name]) => name.startsWith('render:'));
   if (!shortcuts.length) errors.push('package.json: no render:* scripts found.');
 
+  const outputs = new Map();
   for (const [name, command] of shortcuts) {
     const row = docs.get(name);
     if (!row) errors.push(`[${name}] Missing from the README.md Render Shortcuts table.`);
@@ -208,6 +209,13 @@ export function validateRenderShortcuts({ scripts, root, readme }) {
     }
     const [, id, output] = match;
     if (!ids.has(id)) errors.push(`[${name}] package.json targets "${id}", which is not registered in src/Root.tsx.`);
+    const normalizedOutput = posix.normalize(output);
+    const existing = outputs.get(normalizedOutput);
+    if (existing) {
+      errors.push(`[${name}] Output path "${normalizedOutput}" conflicts with [${existing}].`);
+    } else {
+      outputs.set(normalizedOutput, name);
+    }
     if (!row) continue;
     if (row.id !== id) {
       errors.push(`[${name}] Composition ID mismatch: package.json "${id}", README.md "${row.id}".`);
