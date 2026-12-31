@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 const scriptPath = realpathSync(new URL(import.meta.url));
+const defaultPackageDir = dirname(dirname(scriptPath));
 const require = createRequire(scriptPath);
 const renderCommand = /^remotion render (?:\.\/)?src\/index\.ts (\w[\w-]*) ([\w./][\w./-]*)$/;
 
@@ -190,13 +191,21 @@ function documentedShortcuts(readme, errors) {
   return docs;
 }
 
-export function validateRenderShortcuts({ scripts, root, readme }) {
+function normalizeOutput(output, packageDir) {
+  const resolved = resolve(packageDir, output);
+  const rel = relative(packageDir, resolved);
+  const label = !rel || rel.startsWith('..') || isAbsolute(rel) ? resolved : rel.replaceAll('\\', '/');
+  return { key: resolved.toLowerCase(), label };
+}
+
+export function validateRenderShortcuts({ scripts, root, readme, packageDir = defaultPackageDir }) {
   const errors = [];
   const ids = compositionIds(root, errors);
   const docs = documentedShortcuts(readme, errors);
   const shortcuts = Object.entries(scripts ?? {}).filter(([name]) => name.startsWith('render:'));
   if (!shortcuts.length) errors.push('package.json: no render:* scripts found.');
 
+  const outputs = new Map();
   for (const [name, command] of shortcuts) {
     const row = docs.get(name);
     if (!row) errors.push(`[${name}] Missing from the README.md Render Shortcuts table.`);
@@ -208,6 +217,13 @@ export function validateRenderShortcuts({ scripts, root, readme }) {
     }
     const [, id, output] = match;
     if (!ids.has(id)) errors.push(`[${name}] package.json targets "${id}", which is not registered in src/Root.tsx.`);
+    const { key, label } = normalizeOutput(output, packageDir);
+    const existing = outputs.get(key);
+    if (existing) {
+      errors.push(`[${name}] Output path "${existing.label}" conflicts with [${existing.name}].`);
+    } else {
+      outputs.set(key, { name, label });
+    }
     if (!row) continue;
     if (row.id !== id) {
       errors.push(`[${name}] Composition ID mismatch: package.json "${id}", README.md "${row.id}".`);
