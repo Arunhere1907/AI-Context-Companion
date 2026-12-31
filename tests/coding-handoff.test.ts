@@ -11,11 +11,90 @@ import { isUnsafeZipPath, parseZipBuffer, ZIP_CAPS } from '@/lib/coding/zipReade
 import { mergeArtifacts, renameArtifact, versionArtifacts } from '@/lib/coding/versioning';
 import { extractHeuristicProgress, parseCheckpointReply, readProgressState } from '@/lib/coding/statusReader';
 import { dynamicFence, renderCodingCapsule } from '@/lib/coding/capsule';
-import { defaultDensityForTarget, renderSignaturesAndChangedRegions, resolveProviderBudget } from '@/lib/coding/budget';
+import {
+  budgetArtifacts,
+  buildAsciiTree,
+  defaultDensityForTarget,
+  renderSignaturesAndChangedRegions,
+  resolveProviderBudget,
+} from '@/lib/coding/budget';
+import type { CodeArtifact, ProgressState } from '@/lib/coding/types';
 
 function parseHtml(html: string): Document {
   return new DOMParser().parseFromString(html, 'text/html');
 }
+
+function buildMergeFixture(): CodeArtifact[] {
+  return [
+    {
+      id: 'target',
+      path: 'target.ts',
+      lang: 'ts',
+      content: 'export const target = 1;',
+      source: 'chat-block',
+      version: 1,
+      status: 'unchanged',
+      updatedAt: 10,
+    },
+    {
+      id: 'source',
+      path: 'source.ts',
+      lang: 'ts',
+      content: 'export const source = 2;',
+      source: 'chat-block',
+      version: 1,
+      status: 'created',
+      updatedAt: 40,
+    },
+    {
+      id: 'other',
+      path: 'other.ts',
+      lang: 'ts',
+      content: 'export const other = 1;\nexport const changed = 2;',
+      source: 'chat-block',
+      messageIndex: 2,
+      version: 2,
+      status: 'modified',
+      changeSummary: '+1/-1 lines',
+      changedLineRanges: [{ start: 1, end: 1 }],
+      updatedAt: 20,
+    },
+    {
+      id: 'newfile',
+      path: 'newfile.ts',
+      lang: 'ts',
+      content: 'export const fresh = true;',
+      source: 'chat-block',
+      version: 1,
+      status: 'created',
+      updatedAt: 30,
+    },
+    {
+      id: 'untouched',
+      path: 'untouched.ts',
+      lang: 'ts',
+      content: 'export const untouched = 0;',
+      source: 'chat-block',
+      version: 1,
+      status: 'unchanged',
+      updatedAt: 90,
+    },
+  ];
+}
+
+const mergeProgress: ProgressState = {
+  goal: 'x',
+  stack: [],
+  done: [],
+  inProgress: [],
+  remaining: [],
+  errors: [],
+  decisions: [],
+  runInstructions: [],
+  source: 'heuristic',
+  confidence: 'low',
+  capturedAt: 1000,
+};
 
 describe('Coding-Aware Handoff (Phase A)', () => {
   it('extracts named code blocks across anonymized provider HTML fixtures and reports healthy selectors', () => {
@@ -67,6 +146,73 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     const merged = mergeArtifacts([renamed[0], artifacts[2]], artifacts[2].id, renamed[0].id);
     expect(merged).toHaveLength(1);
     expect(merged[0].version).toBe(2);
+  });
+
+  it('preserves unrelated artifact metadata and tree entries when manually merging files', () => {
+    const artifacts = buildMergeFixture();
+    const before = structuredClone(artifacts);
+    const unrelatedBefore = before.filter((a) => a.id !== 'source' && a.id !== 'target');
+
+    const merged = mergeArtifacts(artifacts, 'source', 'target');
+
+    expect(artifacts).toEqual(before);
+    expect(merged.map((a) => a.id)).toEqual(['target', 'other', 'newfile', 'untouched']);
+    expect(merged.filter((a) => a.id !== 'target')).toEqual(unrelatedBefore);
+    expect(merged.find((a) => a.id === 'source')).toBeUndefined();
+    expect(merged[0]).toMatchObject({
+      id: 'target',
+      path: 'target.ts',
+      content: before[1].content,
+      version: 2,
+      status: 'modified',
+      changeSummary: '+1/-1 lines',
+      changedLineRanges: [{ start: 0, end: 0 }],
+      updatedAt: before[1].updatedAt,
+    });
+    expect(buildAsciiTree(merged)).toBe(
+      [
+        '├── target.ts (v2) [modified: +1/-1 lines]',
+        '├── other.ts (v2) [modified: +1/-1 lines]',
+        '├── newfile.ts (v1) [created]',
+        '├── untouched.ts (v1) [unchanged]',
+      ].join('\n'),
+    );
+  });
+
+  it('merges identical source content without mutating inputs and preserves target identity', () => {
+    const artifacts = buildMergeFixture();
+    artifacts[1] = { ...artifacts[1], content: artifacts[0].content };
+    const before = structuredClone(artifacts);
+    const unrelatedBefore = before.filter((a) => a.id !== 'source' && a.id !== 'target');
+
+    const merged = mergeArtifacts(artifacts, 'source', 'target');
+
+    expect(artifacts).toEqual(before);
+    expect(merged.map((a) => a.id)).toEqual(['target', 'other', 'newfile', 'untouched']);
+    expect(merged.filter((a) => a.id !== 'target')).toEqual(unrelatedBefore);
+    expect(merged[0]).toEqual({
+      ...before[0],
+      status: 'unchanged',
+      updatedAt: before[1].updatedAt,
+    });
+  });
+
+  it('keeps unrelated modified files prioritized after a manual merge under a constrained budget', () => {
+    const filler = 'const value = 1234567890;\n'.repeat(40);
+    const artifacts = buildMergeFixture().map((a) => ({ ...a, content: `${a.content}\n${filler}` }));
+    const merged = mergeArtifacts(artifacts, 'source', 'target');
+
+    const { entries } = budgetArtifacts(merged, mergeProgress, 'chatgpt', 'lean', {
+      codingBudgets: { chatgpt: 1000 },
+    });
+
+    const entriesByPath = new Map(entries.map((entry) => [entry.artifact.path, entry]));
+    const orderedPaths = entries.map((entry) => entry.artifact.path);
+    expect(entriesByPath.get('target.ts')?.mode).toBe('full');
+    expect(entriesByPath.get('other.ts')?.mode).toBe('full');
+    expect(entriesByPath.get('untouched.ts')?.mode).toBe('omitted');
+    expect(orderedPaths.indexOf('other.ts')).toBeLessThan(orderedPaths.indexOf('newfile.ts'));
+    expect(orderedPaths.indexOf('newfile.ts')).toBeLessThan(orderedPaths.indexOf('untouched.ts'));
   });
 
   it('versions artifacts with 1-line changeSummary and changed line ranges', () => {
