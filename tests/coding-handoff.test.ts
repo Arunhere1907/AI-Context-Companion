@@ -350,6 +350,42 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(progress.messagesSinceCheckpoint).toBe(5);
   });
 
+  it('preserves populated checkpoints with either LF or CRLF line endings', () => {
+    const lines = [
+      '<<<HANDOFF_STATUS>>>',
+      'goal: Build a parser',
+      'stack: TypeScript; Vitest',
+      'done: Parsed input',
+      '- Added tokenizer',
+      'remaining: Add tests',
+      'in_progress: Handle line endings',
+      'known_errors: Missing CRLF fields',
+      'decisions: Keep checkpoint format',
+      'how_to_run: pnpm test',
+      '<<<END_HANDOFF_STATUS>>>',
+    ];
+    const parse = (eol: string) =>
+      parseCheckpointReply([{ role: 'assistant', text: lines.join(eol) }], 1000);
+
+    const lf = parse('\n');
+    expect(lf).toMatchObject({
+      goal: 'Build a parser',
+      stack: ['TypeScript', 'Vitest'],
+      done: ['Parsed input', 'Added tokenizer'],
+      remaining: ['Add tests'],
+      inProgress: ['Handle line endings'],
+      errors: [{ summary: 'Missing CRLF fields' }],
+      decisions: ['Keep checkpoint format'],
+      runInstructions: ['pnpm test'],
+      source: 'checkpoint-reply',
+      confidence: 'high',
+      capturedAt: 1000,
+      messagesSinceCheckpoint: 0,
+      isStale: false,
+    });
+    expect(parse('\r\n')).toEqual(lf);
+  });
+
   it('preserves complete heuristic run instructions and distinct commands', () => {
     const progress = extractHeuristicProgress(
       {
