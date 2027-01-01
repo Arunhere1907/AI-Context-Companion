@@ -5,6 +5,7 @@
   "scripts": {
     "studio": "remotion studio src/index.ts",
     "typecheck": "tsc --noEmit",
+    "validate:render-shortcuts": "node scripts/validate-render-shortcuts.mjs",
     "render:trailer": "remotion render src/index.ts ContextCompanionLaunchTrailer out/launch-trailer.mp4",
     "render:trailer:preview": "remotion render src/index.ts ContextCompanionLaunchTrailer out/launch-trailer-preview.mp4 --scale=0.5",
     "render:usage": "remotion render src/index.ts UsageTrackerShowcaseV2 out/usage-tracker.mp4",
