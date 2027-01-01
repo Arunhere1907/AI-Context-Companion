@@ -74,7 +74,8 @@ pnpm run compile; if ($LASTEXITCODE -eq 0) { pnpm test }; if ($LASTEXITCODE -eq 
 ```
 
 - `pnpm run compile` — Runs `tsc --noEmit` (excludes `landing/` and `promo-video/`).
-- `pnpm test` — Runs the Vitest unit test suite (`happy-dom` environment).
+- `pnpm test` — Runs the Vitest unit test suite once (`happy-dom` environment).
+- `pnpm test:watch` — Runs Vitest in interactive watch mode for local development, automatically rerunning tests when files are modified. You can also run watch mode for a specific test file (e.g., `pnpm test:watch tests/tokens.test.ts`). Press `Ctrl+C` to exit watch mode.
 - `pnpm run build` — Outputs the production MV3 bundle to `.output/chrome-mv3`.
 - `pnpm run zip` — Packages `.output/ai-context-companion-<version>-chrome.zip`.
 
