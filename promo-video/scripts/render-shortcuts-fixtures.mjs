@@ -316,6 +316,77 @@ test('rejects missing, ambiguous and malformed tables, including extra broken ro
   }
 });
 
+test('reports colliding output paths across distinct compositions, including equivalent relative paths', () => {
+  const twoRoot = `${compositionImport}
+    export const RemotionRoot = () => (
+      <>
+        <Composition id="Demo" />
+        <Composition id="Intro" />
+      </>
+    );`;
+
+  for (const introOutput of [
+    'out/demo.mp4',
+    './out/demo.mp4',
+    'out//demo.mp4',
+    'out/sub/../demo.mp4',
+    'out/Demo.mp4',
+  ]) {
+    const result = validate({
+      root: twoRoot,
+      scripts: {
+        ...scripts,
+        'render:intro': `remotion render src/index.ts Intro ${introOutput}`,
+      },
+      readme: `${readme}\n| \`npm run render:intro\` | \`Intro\` | \`${introOutput}\` |`,
+    });
+    assert.equal(result.count, 2, introOutput);
+    assert.equal(result.errors.length, 1, introOutput);
+    assert.match(result.errors[0], /\[render:intro\].*out\/demo\.mp4.*\[render:demo\]/, introOutput);
+  }
+
+  const absoluteResult = validate({
+    packageDir: '/workspace/promo-video',
+    root: twoRoot,
+    scripts: {
+      ...scripts,
+      'render:intro': 'remotion render src/index.ts Intro /workspace/promo-video/out/demo.mp4',
+    },
+    readme: `${readme}\n| \`npm run render:intro\` | \`Intro\` | \`/workspace/promo-video/out/demo.mp4\` |`,
+  });
+  assert.equal(absoluteResult.count, 2);
+  assert.equal(absoluteResult.errors.length, 1);
+  assert.match(absoluteResult.errors[0], /\[render:intro\].*out\/demo\.mp4.*\[render:demo\]/);
+
+  for (const introOutput of ['other/demo.mp4', 'out/sub/demo.mp4']) {
+    const result = validate({
+      root: twoRoot,
+      scripts: {
+        ...scripts,
+        'render:intro': `remotion render src/index.ts Intro ${introOutput}`,
+      },
+      readme: `${readme}\n| \`npm run render:intro\` | \`Intro\` | \`${introOutput}\` |`,
+    });
+    assert.deepEqual(result, { count: 2, errors: [] }, introOutput);
+  }
+
+  if (process.platform === 'win32') {
+    const uncResult = validate({
+      root: twoRoot,
+      scripts: {
+        'render:demo': 'remotion render src/index.ts Demo //server/share/demo.mp4',
+        'render:intro': 'remotion render src/index.ts Intro /server/share/demo.mp4',
+      },
+      readme: [
+        table,
+        '| `npm run render:demo` | `Demo` | `//server/share/demo.mp4` |',
+        '| `npm run render:intro` | `Intro` | `/server/share/demo.mp4` |',
+      ].join('\n'),
+    });
+    assert.deepEqual(uncResult, { count: 2, errors: [] });
+  }
+});
+
 test('empty inputs, invalid TSX and dynamic IDs cannot silently pass', () => {
   assert.match(validate({ scripts: {}, root: '', readme: '' }).errors.join('\n'), /package\.json: no render/);
   assert.match(validate({ root: root + ' <' }).errors.join('\n'), /src\/Root\.tsx:/);
