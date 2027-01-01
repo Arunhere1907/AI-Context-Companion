@@ -1,10 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-// Load the Next.js handler through Vitest so the extension compiler doesn't
-// try to resolve the landing app's path aliases.
-const { POST } = await vi.importActual<{ POST: (request: Request) => Promise<Response> }>(
-  '../landing/app/api/uninstall-feedback/route',
-);
-
 const { insert, from } = vi.hoisted(() => {
   const insert = vi.fn();
   return { insert, from: vi.fn(() => ({ insert })) };
@@ -15,6 +9,11 @@ vi.mock('@/lib/rate-limit', () => ({
   getClientIp: () => '127.0.0.1',
   checkRateLimit: () => ({ allowed: true }),
 }));
+
+// Resolve through Vitest after registering both mocks. Keep the landing
+// app outside the extension compiler's static module graph.
+const route = '../landing/app/api/uninstall-feedback/route';
+const { POST } = await import(/* @vite-ignore */ route);
 
 function submit(body: Record<string, unknown>) {
   return POST(new Request('https://example.test/api/uninstall-feedback', {
