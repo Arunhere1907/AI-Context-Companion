@@ -172,9 +172,15 @@ export default function CodeHandoff() {
 
   const commitRename = async (id: string) => {
     const nextArts = renameArtifact(artifacts, id, renameDraft);
-    setArtifacts(nextArts);
     setRenamingId(null);
     setRenameDraft('');
+    if (nextArts === artifacts){
+      if (renameDraft.trim()){
+        setFlash('Rename not applied: that file name is invalid or already used.')
+      }
+      return;
+    }
+    setArtifacts(nextArts);
     await rebuild(nextArts, selectedIds, targetProvider, density, progress, chatId, sourceProvider);
   };
 
