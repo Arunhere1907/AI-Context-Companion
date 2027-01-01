@@ -274,6 +274,8 @@ describe('nested fenced code in Chat Handoff (#192)', () => {
     expect(emptySections.tried).toEqual([]);
     expect(emptySections.code).toEqual([]);
   });
+});
+
 describe('local transcript size limit (#148)', () => {
   it('preserves short transcripts and transcript content exactly at the limit', () => {
     const short = transcriptFor([{ role: 'user', text: 'Short transcript.' }]);
