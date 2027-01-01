@@ -35,7 +35,7 @@ export function parseCheckpointReply(
     const body = match[1];
     const fields: Record<string, string> = {};
     let currentKey = '';
-    for (const rawLine of body.split('\n')) {
+    for (const rawLine of body.split(/\r?\n/)) {
       const kv = rawLine.match(/^([a-z_]+)\s*:\s*(.*)$/i);
       const key = kv?.[1].toLowerCase();
       if (kv && key && CHECKPOINT_FIELDS.has(key)) {
