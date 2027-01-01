@@ -59,6 +59,10 @@
   color: d93f0b
   description: CI/CD checks failed; author fixes required before merge
 
+- name: "resolve conflicts"
+  color: d73a4a
+  description: PR has merge conflicts with main that must be resolved
+
 # Project Area
 - name: "area: extension"
   color: 1d76db
@@ -87,3 +91,38 @@
 - name: "area: ci-cd"
   color: ededed
   description: GitHub Actions workflows and automation
+
+# Difficulty
+- name: Easy
+  color: 2da44e
+  description: Small task with a clear starting point and a focused check
+
+- name: Medium
+  color: bf8700
+  description: Involves understanding related code paths or several edge cases
+
+- name: Hard
+  color: cf222e
+  description: Requires deeper investigation or careful work across components
+
+# Contribution programs
+- name: SWoC27
+  color: 0e7490
+  description: Contribution under Social Winter of Code (SWoC Season 7)
+
+- name: wocs
+  color: 0052cc
+  description: Contribution under Winter of Social Code (WoCS)
+
+# WoCS levels
+- name: "level 1"
+  color: bfd4f2
+  description: WoCS Level 1 contribution
+
+- name: "level 2"
+  color: 7fa8e8
+  description: WoCS Level 2 contribution
+
+- name: "level 3"
+  color: 3b76d4
+  description: WoCS Level 3 contribution

@@ -300,15 +300,19 @@ export function discoverClaudeBuckets(
  * We pick the interpretation that is valid; if neither or both are, the value is unusable (null).
  */
 export function parseResetFlexible(v: unknown, now: number = Date.now()): number | null {
+  const inRange = (ms: number) => ms > now - 60_000 && ms <= now + MAX_RESET_BOUND_MS;
   if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
-    const inRange = (ms: number) => ms > now - 60_000 && ms <= now + MAX_RESET_BOUND_MS;
     const msOk = inRange(v);
     const secOk = inRange(v * 1000);
     if (msOk && !secOk) return v;
     if (secOk && !msOk) return v * 1000;
     return null;
   }
-  return typeof v === 'string' ? parseProviderTimestamp(v) : null;
+  if (typeof v === 'string') {
+    const ms = parseProviderTimestamp(v);
+    return ms !== null && inRange(ms) ? ms : null;
+  }
+  return null;
 }
 
 function windowTarget(key: string): { bucketId: string; kind: BucketKind; label: string } | null {
@@ -527,6 +531,11 @@ export function ingestReadings(
     const prev = nextBuckets[reading.bucketId];
     const baseLabel = reading.label || prev?.label || reading.bucketId;
 
+    // Ignore stale/out-of-order snapshot if older than current anchor
+    if (prev?.anchor && reading.fetchedAt < prev.anchor.at) {
+      continue;
+    }
+
     // Case 1: Null utilization -> distinct phase (not_started or not_applicable), never 0%
     if (reading.pct === null) {
       nextBuckets[reading.bucketId] = {
@@ -539,11 +548,6 @@ export function ingestReadings(
         pending: prev?.pending.filter((t) => t.t > reading.fetchedAt - LAG_MARGIN_MS) ?? [],
         calib: prev?.calib ?? createDefaultCalib(),
       };
-      continue;
-    }
-
-    // Ignore stale/out-of-order snapshot if older than current anchor
-    if (prev?.anchor && reading.fetchedAt < prev.anchor.at) {
       continue;
     }
 

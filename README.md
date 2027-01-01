@@ -8,7 +8,7 @@
 
 AI Context Companion helps developers, researchers, and everyday AI users track usage limits, improve rough prompts, and hand off structured conversation and coding context across AI assistants — locally in the browser, with optional Bring Your Own Key (BYOK) AI synthesis.
 
-- **Website**: [ai-context-companion.vercel.app](https://ai-context-companion.vercel.app)
+- **Website**: [www.ai-context-companion.cv](https://www.ai-context-companion.cv)
 - **Chrome Web Store**: [Install AI Context Companion](https://chromewebstore.google.com/detail/ai-context-companion/dchpdeefnchcehnjjeggbamkmehhmahp)
 
 ---
@@ -36,7 +36,15 @@ Rewrite rough prompts into clear, actionable requests using four presets (`Clear
 - [![Watch Prompt Improver Video ShowCase](https://img.youtube.com/vi/B5h8ArNfOig/maxresdefault.jpg)](https://www.youtube.com/watch?v=B5h8ArNfOig)
 
 ### 3. Chat Handoff
-Capture an active thread locally (`Alt+H` on Windows/Linux, `Command+Shift+H` on macOS) into a modular **Context Capsule** (`Goal`, `What Failed`, `Decisions`, `Code`, `Next Steps`, `Transcript`). Copy as Markdown/XML, export `.md`, or insert directly into another AI chat composer — **never auto-sent**; you review and press Enter.
+Turn an active thread into a modular **Context Capsule** (`Goal`, `What Failed`, `Decisions`, `Code`, `Next Steps`, `Transcript`):
+
+1. On a supported chat page, press `Alt+H` on Windows/Linux, or `Command+Shift+H` on macOS, to open the popup. If it doesn't open, click the extension icon.
+2. Select the **Handoff** tab and use **Chat Handoff**.
+3. Select **Capture this chat** to generate the capsule.
+
+Copy the capsule to the clipboard, export it as a `.md` file, or insert it directly into another AI chat composer — **never auto-sent**; you review and press Enter.
+
+**Saved history limits:** The **Saved handoffs** list keeps up to 50 entries, newest first. A handoff exactly 365 days old is still eligible for retention; entries older than 365 days are filtered out. Filtering happens when the popup reads the list and when a save or delete updates it. This does not mean expired entries are removed from storage at a scheduled time. To keep an independent copy, select a saved handoff and use **Export .md** while it is still listed. These limits apply only to saved Chat Handoffs, not to the seven-day [Code Handoff](#4-code-handoff) snapshots.
 
 - [![Watch Chat Handoff Video ShowCase](https://img.youtube.com/vi/65OYVfCaSvY/maxresdefault.jpg)](https://www.youtube.com/watch?v=65OYVfCaSvY)
 
@@ -53,13 +61,15 @@ Preserve mid-project coding state when an assistant hits a limit:
 
 | Provider | Chat Handoff & In-Chat Bar | Local Turn Tracking | Usage API / Reply Reader | Source Code Capture |
 |---|---|---|---|---|
-| **Claude** (`claude.ai`) | Supported | Supported | Supported (session + reply reader) | Default passive + manual |
-| **ChatGPT** (`chatgpt.com`) | Supported | Supported | — | Manual / Coding mode |
-| **Gemini** (`gemini.google.com`) | Supported | Supported | — | Manual / Coding mode |
-| **DeepSeek** (`chat.deepseek.com`) | Supported | Supported | — | Manual / Coding mode |
-| **Perplexity** (`perplexity.ai`) | Supported | Supported | — | Experimental (manual) |
-| **Grok** (`grok.com`) | Supported | Supported | — | Experimental (manual) |
-| **Copilot** (`copilot.microsoft.com`) | Supported | Supported | — | Experimental (manual) |
+| **Claude** (`claude.ai`) | Supported | Supported | Supported (session + reply reader) | Passive by default + manual |
+| **ChatGPT** (`chatgpt.com`) | Supported | Supported | — | Manual by default; automatic with Coding Mode |
+| **Gemini** (`gemini.google.com`) | Supported | Supported | — | Manual by default; automatic with Coding Mode |
+| **DeepSeek** (`chat.deepseek.com`) | Supported | Supported | — | Manual by default; automatic with Coding Mode |
+| **Perplexity** (`perplexity.ai`) | Supported | Supported | — | Experimental · Manual by default; automatic with Coding Mode |
+| **Grok** (`grok.com`) | Supported | Supported | — | Experimental · Manual by default; automatic with Coding Mode |
+| **Copilot** (`copilot.microsoft.com`) | Supported | Supported | — | Experimental · Manual by default; automatic with Coding Mode |
+
+**Source Code Capture notes:** Manual capture is available for all seven providers. Claude supports passive capture by default. The other six providers become eligible for automatic capture when Coding Mode is enabled. Perplexity, Grok and Copilot remain experimental because their source-code selectors are not verified. Automatic-capture eligibility does not guarantee successful extraction on every page.
 
 ---
 
@@ -87,7 +97,7 @@ pnpm install
 pnpm run dev
 ```
 
-Load `.output/chrome-mv3` via `chrome://extensions/` (**Developer mode** → **Load unpacked**).
+While `pnpm run dev` is running, open `chrome://extensions/`, enable **Developer mode**, and use **Load unpacked** to select `.output/chrome-mv3-dev`. For a production build (`pnpm run build`), select `.output/chrome-mv3`.
 
 For full setup, testing, landing website, and Remotion video instructions, see:
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)

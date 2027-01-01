@@ -1,7 +1,58 @@
+import { ensureConfiguredLabel } from './labels-sync.mjs';
+
 const ADVISORY_MARKER = '<!-- pr-policy-advisory -->';
+export const WOCS_LABEL = 'wocs';
+const SWOC_LABEL = 'SWoC27';
+
+function getProgramLabels(prBody) {
+  const body = (prBody || '').replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+  const section = body.match(/##\s*Contribution Program\s*\n([\s\S]*?)(?=\n##\s|$)/i)?.[1] ?? '';
+  const labels = [];
+  if (hasWocsSelection(body, section)) labels.push(WOCS_LABEL);
+  // Season 7 requires the checked template entry, even if the program is mentioned elsewhere.
+  if (/^[ \t]*-[ \t]+\[x\][ \t]+Social Winter of Code \(SWoC Season 7\)[ \t]*$/im.test(section)) {
+    labels.push(SWOC_LABEL);
+  }
+  return labels;
+}
+
+/**
+ * Returns true if the PR body selects or specifies Winter of Social Code (WoCS).
+ * Ignores unchecked `- [ ]` template lines so default template text does not trigger.
+ */
+export function detectWocsProgram(prBody) {
+  return getProgramLabels(prBody).includes(WOCS_LABEL);
+}
+
+function hasWocsSelection(body, section) {
+  const checkedRe = /^-\s*\[x\]\s*.*(?:winter\s+of\s+social\s+code|\bwocs\b)/im;
+  if (checkedRe.test(body)) return true;
+
+  // Also check explicit non-checkbox text inside `## Contribution Program` (e.g., `Other: Winter of Social Code`)
+  if (section) {
+    const activeLines = section
+      .split(/\r?\n/)
+      .map((line) => {
+        if (/^\s*-\s*\[\s*\]\s*Other\s*:/i.test(line)) {
+          return line.replace(/^\s*-\s*\[\s*\]\s*Other\s*:/i, '');
+        }
+        return /^\s*-\s*\[\s*\]/.test(line) ? '' : line;
+      })
+      .join('\n');
+    if (/(?:winter\s+of\s+social\s+code|\bwocs\b)/i.test(activeLines)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isDependabot(authorLogin) {
+  return authorLogin === 'dependabot[bot]' || authorLogin === 'dependabot';
+}
 
 export function isMaintainerOrDependabot(authorLogin, authorAssociation, owner) {
-  if (authorLogin === 'dependabot[bot]' || authorLogin === 'dependabot') return true;
+  if (isDependabot(authorLogin)) return true;
   if (authorLogin === owner) return true;
   return (
     authorAssociation === 'OWNER' ||
@@ -62,6 +113,28 @@ async function upsertAdvisoryComment(github, owner, repo, prNumber, body) {
   }
 }
 
+async function applyProgramLabels(github, owner, repo, prNumber, labels) {
+  // A PR event can arrive before the post-merge label sync finishes.
+  if (labels.includes(SWOC_LABEL)) {
+    try {
+      await ensureConfiguredLabel({ github, owner, repo, name: SWOC_LABEL });
+    } catch (error) {
+      const reason = error?.status ?? error?.code ?? 'unknown error';
+      console.warn(`::warning::Could not prepare ${SWOC_LABEL} for PR #${prNumber} (${reason}).`);
+      labels = labels.filter((name) => name !== SWOC_LABEL);
+    }
+  }
+  if (!labels.length) return;
+
+  try {
+    await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels });
+  } catch (error) {
+    // Program labels must never interrupt linked-issue checks or advisory comments.
+    const reason = error?.status ?? error?.code ?? 'unknown error';
+    console.warn(`::warning::Could not add ${labels.join(', ')} to PR #${prNumber} (${reason}).`);
+  }
+}
+
 export async function validatePullRequestPolicy({
   github,
   owner,
@@ -71,6 +144,10 @@ export async function validatePullRequestPolicy({
   authorLogin,
   authorAssociation,
 }) {
+  if (!isDependabot(authorLogin)) {
+    await applyProgramLabels(github, owner, repo, prNumber, getProgramLabels(prBody));
+  }
+
   if (isMaintainerOrDependabot(authorLogin, authorAssociation, owner)) {
     return { status: 'exempt', reasons: [] };
   }

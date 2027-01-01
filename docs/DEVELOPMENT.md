@@ -37,6 +37,15 @@ pnpm install
 
 _(No `.env` variables are required to build or run the extension; see [.env.example](../.env.example).)_
 
+### Website Origin Configuration
+
+The default production website origin (`https://www.ai-context-companion.cv`) and `resolveSiteUrl` helper are defined once in [landing/lib/site.ts](../landing/lib/site.ts) and re-exported with typed extension URLs by [lib/site.ts](../lib/site.ts).
+
+To test against another origin locally or in preview builds, set the optional `VITE_SITE_URL` override independently in each project root:
+
+- **Extension (root):** Add `VITE_SITE_URL` to `.env.local` in the repository root (or pass it in the shell). WXT exposes it to extension code via `import.meta.env.VITE_SITE_URL` and loads it into `process.env.VITE_SITE_URL` before evaluating the `manifest` callback in `wxt.config.ts`.
+- **Landing website (`landing/`):** Add `VITE_SITE_URL` to `landing/.env.local` (or pass it in the shell). Next.js loads env files from `landing/` into `process.env` at build/server time for metadata, Open Graph URL, `robots.txt`, and `sitemap.xml`. Next.js does not expose `VITE_*` variables to client components.
+
 ### Run in Development Mode (Hot Reload)
 
 ```bash
@@ -47,7 +56,7 @@ pnpm run dev
 
 1. Open `chrome://extensions/` in Chrome.
 2. Enable **Developer mode** (top-right toggle).
-3. Click **Load unpacked** and select `.output/chrome-mv3`.
+3. Click **Load unpacked** and select `.output/chrome-mv3-dev` while the development server is running. To test a production build after `pnpm run build`, select `.output/chrome-mv3`.
 4. Reload any already-open AI chat tabs (`claude.ai`, `chatgpt.com`, etc.) so content scripts attach.
 
 ### Typecheck, Test, Build & Package
@@ -65,9 +74,28 @@ pnpm run compile; if ($LASTEXITCODE -eq 0) { pnpm test }; if ($LASTEXITCODE -eq 
 ```
 
 - `pnpm run compile` — Runs `tsc --noEmit` (excludes `landing/` and `promo-video/`).
-- `pnpm test` — Runs the Vitest unit test suite (`happy-dom` environment).
+- `pnpm test` — Runs the Vitest unit test suite once (`happy-dom` environment).
+- `pnpm test:watch` — Runs Vitest in interactive watch mode for local development, automatically rerunning tests when files are modified. You can also run watch mode for a specific test file (e.g., `pnpm test:watch tests/tokens.test.ts`). Press `Ctrl+C` to exit watch mode.
 - `pnpm run build` — Outputs the production MV3 bundle to `.output/chrome-mv3`.
 - `pnpm run zip` — Packages `.output/ai-context-companion-<version>-chrome.zip`.
+
+### Linting (ESLint)
+
+The root browser extension uses ESLint with JavaScript, TypeScript, React, and React Hooks rules.
+
+```bash
+# Check for lint issues
+pnpm lint
+
+# Automatically fix supported issues
+pnpm lint:fix
+```
+
+- `pnpm lint` — Checks the root extension code using the flat ESLint configuration in `eslint.config.js`.
+- `pnpm lint:fix` — Applies automatic fixes where ESLint supports them. Review the resulting changes before committing.
+- Existing codebase violations are currently reported as warnings during gradual adoption. New errors should be resolved before submitting a contribution.
+
+The ESLint configuration excludes generated files, dependencies, build outputs, and the independently maintained `landing/` and `promo-video/` projects.
 
 ---
 
@@ -113,7 +141,7 @@ Configuration lives in [.prettierrc.json](../.prettierrc.json), [.prettierignore
 
 **Note**: `landing/` uses double quotes via a Prettier override (`singleQuote: false`) so its existing style is preserved when repo-wide formatting runs.
 
-Repository-wide formatting is intentionally deferred; avoid running `pnpm run format` over the whole repository in unrelated pull requests. There is currently no ESLint configuration. If ESLint is introduced, add `eslint-config-prettier` before enabling formatting checks in CI.
+Repository-wide formatting is intentionally deferred; avoid running `pnpm run format` over the whole repository in unrelated pull requests. ESLint handles code-quality and static-analysis rules, while Prettier handles formatting. Keep their configurations separate.
 
 ---
 
