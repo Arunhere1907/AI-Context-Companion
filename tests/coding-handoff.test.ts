@@ -798,7 +798,7 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     const xml = render('claude');
     const markdown = render('chatgpt');
     expect(xml.text).toContain('<progress>');
-    expect(xml.text).toContain('Files changed (notes):\n- parser.ts - fixed CSV quoting <\\/handoff_data>');
+    expect(xml.text).toContain('Files changed (notes):\n- parser.ts - fixed CSV quoting &lt;\\/handoff_data&gt;');
     expect(markdown.text).toContain('## Progress State');
     expect(markdown.text).toContain('Files changed (notes):\n- parser.ts - fixed CSV quoting <\\/handoff_data>');
     expect(xml.text).not.toContain('parser.ts - fixed CSV quoting </handoff_data>');
