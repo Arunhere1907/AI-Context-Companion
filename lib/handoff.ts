@@ -109,6 +109,105 @@ function pick(msgs: Message[], re: RegExp, max: number): string[] {
 const list = (items: string[], empty: string) =>
   items.length ? items.map((i) => `- ${i}`).join('\n') : `- ${empty}`;
 
+const LOCAL_TRANSCRIPT_LIMIT = 40_000;
+const TRANSCRIPT_SEPARATOR = '\n\n---\n\n';
+const TRANSCRIPT_OMISSION_NOTICE = '_[Transcript content omitted to stay within the 40,000-character limit.]_';
+const MESSAGE_TRUNCATION_NOTICE = '\n\n[Newest message shortened to fit the transcript limit.]';
+
+function markdownFenceState(text: string): { char: '`' | '~'; length: number; start: number } | null {
+  let open: { char: '`' | '~'; length: number; start: number } | null = null;
+  let lineStart = 0;
+
+  while (lineStart <= text.length) {
+    const lineEnd = text.indexOf('\n', lineStart);
+    const line = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+
+    if (fence) {
+      const marker = fence[1];
+      const char = marker[0] as '`' | '~';
+      if (!open) {
+        if (char !== '`' || !fence[2].includes('`')) {
+          open = { char, length: marker.length, start: lineStart };
+        }
+      } else if (char === open.char && marker.length >= open.length && /^[ \t]*$/.test(fence[2])) {
+        open = null;
+      }
+    }
+
+    if (lineEnd === -1) break;
+    lineStart = lineEnd + 1;
+  }
+
+  return open;
+}
+
+function safePrefix(text: string, maxLength: number, reservedLength = 0): string {
+  let end = Math.min(text.length, maxLength - reservedLength);
+  if (end > 0) {
+    const last = text.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end--;
+  }
+  return text.slice(0, end);
+}
+
+function truncateNewestMessage(message: Message, maxLength: number): string {
+  const label = `**${message.role.toUpperCase()}**:\n`;
+  const contentLimit = maxLength - label.length - MESSAGE_TRUNCATION_NOTICE.length;
+  let content = safePrefix(message.text, contentLimit);
+  let openFence = markdownFenceState(content);
+  let fenceClose = '';
+
+  while (openFence) {
+    const requiredClose = `\n${openFence.char.repeat(openFence.length)}`;
+    content = safePrefix(message.text, contentLimit, requiredClose.length);
+    openFence = markdownFenceState(content);
+    if (!openFence) {
+      fenceClose = '';
+      break;
+    }
+
+    fenceClose = `\n${openFence.char.repeat(openFence.length)}`;
+    if (content.length + fenceClose.length <= contentLimit) break;
+  }
+
+  return `${label}${content}${fenceClose}${MESSAGE_TRUNCATION_NOTICE}`;
+}
+
+function buildLocalTranscript(messages: Message[]): string {
+  if (!messages.length) return '';
+
+  const messageLengths = messages.map((message) => `**${message.role.toUpperCase()}**:\n`.length + message.text.length);
+  const completeLength =
+    messageLengths.reduce((total, length) => total + length, 0) + TRANSCRIPT_SEPARATOR.length * (messages.length - 1);
+
+  if (completeLength <= LOCAL_TRANSCRIPT_LIMIT) {
+    return messages.map((message) => `**${message.role.toUpperCase()}**:\n${message.text}`).join(TRANSCRIPT_SEPARATOR);
+  }
+
+  const noticeSeparator = `${TRANSCRIPT_OMISSION_NOTICE}${TRANSCRIPT_SEPARATOR}`;
+  const availableLength = LOCAL_TRANSCRIPT_LIMIT - noticeSeparator.length;
+  const retained: Message[] = [];
+  let retainedLength = 0;
+
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const separatorLength = retained.length ? TRANSCRIPT_SEPARATOR.length : 0;
+    const nextLength = retainedLength + separatorLength + messageLengths[index];
+    if (nextLength > availableLength) break;
+    retained.push(messages[index]);
+    retainedLength = nextLength;
+  }
+
+  let transcriptMessages: string[];
+  if (!retained.length) {
+    transcriptMessages = [truncateNewestMessage(messages[messages.length - 1], availableLength)];
+  } else {
+    transcriptMessages = retained.reverse().map((message) => `**${message.role.toUpperCase()}**:\n${message.text}`);
+  }
+
+  return `${noticeSeparator}${transcriptMessages.join(TRANSCRIPT_SEPARATOR)}`;
+}
+
 // ---------------- Secret & Credential Sanitizer ----------------
 export function sanitizeSecrets(text: string): { cleanText: string; count: number } {
   let count = 0;
@@ -185,10 +284,7 @@ export function extractHandoffSections(c: Conversation): HandoffSections {
   const code = codeBlocks(c.messages.slice(-8)).slice(-3);
   const lastUser = users.at(-1)?.text;
 
-  const transcript = c.messages
-    .map((m) => `**${m.role.toUpperCase()}**:\n${m.text}`)
-    .join('\n\n---\n\n')
-    .slice(-40000);
+  const transcript = buildLocalTranscript(c.messages);
 
   return {
     title: c.title,
