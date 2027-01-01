@@ -104,9 +104,13 @@ export function mergeArtifacts(
   const src = artifacts.find((a) => a.id === sourceId);
   const tgt = artifacts.find((a) => a.id === targetId);
   if (!src || !tgt || sourceId === targetId) return artifacts;
-  const merged = versionArtifacts(
-    artifacts.filter((a) => a.id !== sourceId),
+  const mergedTarget = versionArtifacts(
+    [tgt],
     [{ ...src, id: tgt.id, path: tgt.path }],
-  );
-  return merged;
+  )[0];
+  return artifacts.flatMap((artifact) => {
+    if (artifact.id === sourceId) return [];
+    if (artifact.id === targetId) return [mergedTarget];
+    return [{ ...artifact }];
+  });
 }
