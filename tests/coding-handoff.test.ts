@@ -965,4 +965,34 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(artifacts[2].path).toBe('b.py');
     expect(artifacts[2].content).toBe('\tgamma()\n\tdelta()');
   });
+
+  it('should not allow renaming a file to an existing path', () => {
+    const artifacts = [
+      { id: '1', path: 'a.ts', content: 'file A' },
+      { id: '2', path: 'c.ts', content: 'file C' },
+    ] as CodeArtifact[];
+
+    const renamed = renameArtifact(artifacts, '2', 'a.ts');
+    expect(renamed.map((file) => file.path)).toEqual(['a.ts', 'c.ts']);
+  });
+
+  it('should reject an existing path written with spaces and ./',()=>{
+    const artifacts =[
+      { id: '1', path: 'a.ts', content: 'file A' },
+      { id: '2', path: 'c.ts', content: 'file C' }
+    ] as CodeArtifact[]
+
+    const renamed = renameArtifact(artifacts, '2', ' ./a.ts ')
+    expect(renamed.map((file)=>file.path)).toEqual(['a.ts', 'c.ts'])
+  })
+
+  it('should allow renaming a file to an unused path', () => {
+    const artifacts = [
+      { id: '1', path: 'a.ts', content: 'file A' },
+      { id: '2', path: 'c.ts', content: 'file C' }
+    ] as CodeArtifact[]
+
+    const renamed = renameArtifact(artifacts, '2', 'b.ts')
+    expect(renamed.map((file) => file.path)).toEqual(['a.ts', 'b.ts'])
+  });
 });
